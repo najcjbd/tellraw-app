@@ -25,13 +25,53 @@ object TranslatePreview {
         "entity.minecraft.player" to "玩家"
     )
 
+    private val BEDROCK_SLOT = Regex("%%([0-9]+|s)")
+
     fun render(key: String, args: List<String>): String {
-        // 自定义键也可能是格式化字符串，例如 "%s 和 %s"。
+        // 自定义键也可能是格式化字符串，例如 "%s 和 %s" 或基岩版 "%%2『传送主城』"。
         val template = TEMPLATES[key] ?: key.takeIf { "%" in it }
         if (template == null) {
             return if (args.isEmpty()) key else "$key(" + args.joinToString(", ") + ")"
         }
-        return format(template, args)
+        return if (BEDROCK_SLOT.containsMatchIn(template)) {
+            formatBedrock(template, args)
+        } else {
+            format(template, args)
+        }
+    }
+
+    private fun formatBedrock(template: String, args: List<String>): String {
+        val sb = StringBuilder()
+        var i = 0
+        var seq = 0
+        while (i < template.length) {
+            val c = template[i]
+            if (c != '%') { sb.append(c); i++; continue }
+            if (i + 1 < template.length && template[i + 1] == '%') {
+                val j0 = i + 2
+                if (j0 < template.length && template[j0] == 's') {
+                    sb.append(args.getOrElse(seq++) { "" })
+                    i = j0 + 1
+                    continue
+                }
+                var j = j0
+                val num = StringBuilder()
+                while (j < template.length && template[j].isDigit()) { num.append(template[j]); j++ }
+                if (num.isNotEmpty()) {
+                    val idx = num.toString().toIntOrNull() ?: 0
+                    val arg = args.getOrNull(idx - 1)
+                    if (idx >= 1 && arg != null) sb.append(arg) else sb.append('%').append(num)
+                    i = j
+                    continue
+                }
+                sb.append('%')
+                i += 2
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
     }
 
     private fun format(template: String, args: List<String>): String {

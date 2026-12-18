@@ -43,6 +43,24 @@ object ConditionalRawtextConverter {
             } else ""
             val content = JsonArray()
             for (i in 1 until args.size()) content.add(args[i])
+            // 生成器会在末尾补一个显式空文本防 %%2 缺参泄漏；还原时去掉它
+            if (content.size() > 1) {
+                val last = content.lastOrNull()?.takeIf { it.isJsonObject }
+                    ?.asJsonObject?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+                if (last == "") content.remove(content.size() - 1)
+            }
+            // 生成器把多内容项包成内层 translate(%%s...)：还原回原始内容项
+            if (content.size() == 1) {
+                val only = content[0].takeIf { it.isJsonObject }?.asJsonObject
+                val innerKey = only?.get("translate")?.takeIf { it.isJsonPrimitive }?.asString
+                if (innerKey != null && Regex("^(?:%%s)+$").matches(innerKey)) {
+                    val inner = only.getAsJsonObject("with")?.getAsJsonArray("rawtext")
+                    if (inner != null) {
+                        while (content.size() > 0) content.remove(0)
+                        inner.forEach { content.add(it.deepCopy()) }
+                    }
+                }
+            }
             rows.add(Row(selector, params, content.toString(), key, args.toList()))
         }
         return rows.takeIf { it.isNotEmpty() }

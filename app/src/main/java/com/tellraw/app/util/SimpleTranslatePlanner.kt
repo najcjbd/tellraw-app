@@ -486,15 +486,29 @@ object SimpleTranslatePlanner {
         fun addConditional(params: String, items: List<JsonElement>) {
             val selectorText = if (params.isBlank()) "@s" else "@s[$params]"
             val selector = filterBedrock(selectorText, context, nbtSyntax, target, warnings)
+            val contentArg = when {
+                items.isEmpty() -> JsonObject().apply { addProperty("text", "") }
+                items.size == 1 -> items[0].deepCopy()
+                else -> JsonObject().apply {
+                    // 多个内容项要合成一个参数：内层 translate 用 %%s 顺序拼接（缺参为空，不会回退成 %s）
+                    addProperty("translate", "%%s".repeat(items.size))
+                    add("with", JsonObject().apply {
+                        add("rawtext", JsonArray().apply { items.forEach { add(it.deepCopy()) } })
+                    })
+                }
+            }
             val args = JsonArray()
             args.add(JsonObject().apply { addProperty("selector", selector) })
-            if (items.size == 1) {
-                args.add(items[0].deepCopy())
-            } else {
-                args.add(JsonObject().apply {
-                    add("rawtext", JsonArray().apply { items.forEach { add(it.deepCopy()) } })
-                })
+            args.add(contentArg)
+            // 未命中时服务端会删掉 selector，内容会前移到参数 1；显式空文本会被保留并占住参数 2，
+            // 这样 %%2 得到空串，而不是缺参回退成字面 %2。
+            val emptyArg = fun() = JsonObject().apply { addProperty("text", "") }
+            args.add(emptyArg())
+            // 内容本身若是可能被服务端删掉的 selector/score，再多补一个空参数兜底
+            val contentMayVanish = contentArg.isJsonObject && contentArg.asJsonObject.let {
+                it.has("selector") || it.has("score")
             }
+            if (contentMayVanish) args.add(emptyArg())
             rows.add(JsonObject().apply {
                 addProperty("translate", "%%2")
                 add("with", JsonObject().apply { add("rawtext", args) })
@@ -689,7 +703,7 @@ object SimpleTranslatePlanner {
     private fun replaceJavaMarker(json: String, replacement: JsonElement?): String? {
         val root = runCatching { JsonParser.parseString(json) }.getOrNull() ?: return null
         val replaced = replaceElement(root, replacement)
-        return replaced.toString()
+        return TextComponentHelper.flattenJavaJsonExtras(replaced.toString())
     }
 
     private fun replaceElement(el: JsonElement, replacement: JsonElement?): JsonElement {
@@ -735,6 +749,10 @@ object SimpleTranslatePlanner {
                 item.asJsonObject.get("translate")?.takeIf { it.isJsonPrimitive }?.asString == KEY
             ) {
                 replacementItems.forEach { out.add(it.deepCopy()) }
+                if (replacementItems.any { '§' in it.toString() }) {
+                    // 基岩格式状态跨组件延续；行内容带样式时补 §r，避免样式漏到 token 之后的文字
+                    out.add(JsonObject().apply { addProperty("text", "§r") })
+                }
             } else {
                 out.add(replaceElement(item, null))
             }
