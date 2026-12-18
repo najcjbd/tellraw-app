@@ -699,6 +699,16 @@ object TextComponentHelper {
             el.isJsonObject -> {
                 val o = el.asJsonObject
                 val out = o.deepCopy()
+                val translateEl = o.get("translate")
+                if (translateEl != null && translateEl.isJsonPrimitive &&
+                    translateEl.asString != SIMPLE_TRANSLATE_KEY
+                ) {
+                    out.addProperty("translate", convertTranslateKeyToJava(translateEl.asString))
+                }
+                val fallbackEl = o.get("fallback")
+                if (fallbackEl != null && fallbackEl.isJsonPrimitive) {
+                    out.addProperty("fallback", convertTranslateKeyToJava(fallbackEl.asString))
+                }
                 if (o.has("with")) {
                     out.add("with", normalizeWithJsonForJava(
                         o.get("with"), mNHandling, mnCFEnabled, context, warnings,
@@ -1303,6 +1313,152 @@ object TextComponentHelper {
         return result.toString()
     }
     
+
+    private data class SlotUsage(val positionalMax: Int = 0, val sequential: Int = 0) {
+        val needed: Int get() = maxOf(positionalMax, sequential)
+    }
+
+    /**
+     * 基岩 rawtext 自定义模板用 %%s / %%N，Java 用 %s / %N$s。
+     * 只改槽位写法，不改 %% 字面转义；真实语言键不含占位符，保持原样。
+     */
+    fun convertTranslateKeyToJava(key: String): String {
+        if ('%' !in key) return key
+        val sb = StringBuilder()
+        var i = 0
+        while (i < key.length) {
+            val c = key[i]
+            if (c == '%' && i + 1 < key.length && key[i + 1] == '%') {
+                val j = i + 2
+                if (j < key.length && key[j].isDigit()) {
+                    var k = j
+                    while (k < key.length && key[k].isDigit()) k++
+                    sb.append('%').append(key, j, k).append("\$s")
+                    i = k
+                    continue
+                }
+                if (j < key.length && key[j] == 's') {
+                    sb.append("%s")
+                    i = j + 1
+                    continue
+                }
+                sb.append("%%")
+                i += 2
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    fun convertTranslateKeyToBedrock(key: String): String {
+        if ('%' !in key) return key
+        val sb = StringBuilder()
+        var i = 0
+        while (i < key.length) {
+            val c = key[i]
+            if (c == '%') {
+                if (i + 1 < key.length && key[i + 1] == '%') {
+                    sb.append("%%")
+                    i += 2
+                    continue
+                }
+                var j = i + 1
+                if (j < key.length && key[j].isDigit()) {
+                    val start = j
+                    while (j < key.length && key[j].isDigit()) j++
+                    if (j + 1 < key.length && key[j] == '\$' && key[j + 1] == 's') {
+                        sb.append("%%").append(key, start, j)
+                        i = j + 2
+                        continue
+                    }
+                }
+                if (i + 1 < key.length && key[i + 1] == 's') {
+                    sb.append("%%s")
+                    i += 2
+                    continue
+                }
+                sb.append('%')
+                i++
+                continue
+            }
+            sb.append(c)
+            i++
+        }
+        return sb.toString()
+    }
+
+    private fun javaSlotUsage(key: String): SlotUsage {
+        var posMax = 0
+        var seq = 0
+        var i = 0
+        while (i < key.length) {
+            if (key[i] != '%') { i++; continue }
+            if (i + 1 < key.length && key[i + 1] == '%') { i += 2; continue }
+            var j = i + 1
+            var num = 0
+            var hasNum = false
+            while (j < key.length && key[j].isDigit()) {
+                hasNum = true
+                num = num * 10 + (key[j] - '0')
+                j++
+            }
+            var positional = false
+            if (j < key.length && key[j] == '\$') { positional = true; j++ }
+            if (j < key.length && key[j] == 's') {
+                if (hasNum || positional) posMax = maxOf(posMax, if (hasNum) num else 1)
+                else seq++
+                i = j + 1
+            } else {
+                i++
+            }
+        }
+        return SlotUsage(posMax, seq)
+    }
+
+    private fun bedrockSlotUsage(key: String): SlotUsage {
+        var posMax = 0
+        var seq = 0
+        var i = 0
+        while (i < key.length) {
+            if (key[i] != '%') { i++; continue }
+            if (i + 1 >= key.length || key[i + 1] != '%') { i++; continue }
+            val j0 = i + 2
+            if (j0 < key.length && key[j0] == 's') {
+                seq++
+                i = j0 + 1
+                continue
+            }
+            var j = j0
+            var num = 0
+            var hasNum = false
+            while (j < key.length && key[j].isDigit()) {
+                hasNum = true
+                num = num * 10 + (key[j] - '0')
+                j++
+            }
+            if (hasNum) {
+                if (num >= 1) posMax = maxOf(posMax, num)
+                i = j
+            } else {
+                i += 2
+            }
+        }
+        return SlotUsage(posMax, seq)
+    }
+
+    private fun hasConditionalWithArg(value: Any?): Boolean = when (value) {
+        is Map<*, *> -> {
+            val selector = value["selector"]
+            (selector is String && '[' in selector) ||
+                value.containsKey("score") ||
+                value.values.any { hasConditionalWithArg(it) }
+        }
+        is Iterable<*> -> value.any { hasConditionalWithArg(it) }
+        else -> false
+    }
+
     /**
      * 转换为Java版JSON
      */
@@ -1372,10 +1528,12 @@ object TextComponentHelper {
                     // 保留成标记对象，交给 Simpler translate 生成器按收信人替换。
                     result["translate"] = SIMPLE_TRANSLATE_KEY
                 } else {
-                result["translate"] = mainComponent.content
+                val javaKey = convertTranslateKeyToJava(mainComponent.content)
+                result["translate"] = javaKey
                 mainComponent.subComponents.find { it.type == SubComponentType.FALLBACK }?.let {
-                    result["fallback"] = it.content
+                    result["fallback"] = convertTranslateKeyToJava(it.content)
                 }
+                var withArgCount = 0
                 if (mainComponent.subComponents.isNotEmpty()) {
                     val withSubComponent = withSubComponent(mainComponent, warnings)
                     if (withSubComponent != null) {
@@ -1410,10 +1568,15 @@ object TextComponentHelper {
                                 }
                             }
                         }
+                        withArgCount = withComponents.size
                         if (withComponents.isNotEmpty()) {
                             result["with"] = withComponents
                         }
                     }
+                }
+                val javaNeed = javaSlotUsage(javaKey)
+                if (javaNeed.needed > withArgCount) {
+                    warnings?.add("Java translate 模板需要 ${javaNeed.needed} 个参数，但只提供了 $withArgCount 个参数；按 Java 实测规则会整条模板原样显示")
                 }
                 }
             }
@@ -1532,10 +1695,12 @@ object TextComponentHelper {
                         if (sub.content == SIMPLE_TRANSLATE_KEY) {
                             subMap["translate"] = SIMPLE_TRANSLATE_KEY
                         } else {
-                        subMap["translate"] = sub.content
+                        val javaKey = convertTranslateKeyToJava(sub.content)
+                        subMap["translate"] = javaKey
                         sub.subComponents.find { it.type == SubComponentType.FALLBACK }?.let {
-                            subMap["fallback"] = it.content
+                            subMap["fallback"] = convertTranslateKeyToJava(it.content)
                         }
+                        var withArgCount = 0
                         if (sub.subComponents.isNotEmpty()) {
                             val withSubComponent = withSubComponent(sub, warnings)
                             if (withSubComponent != null) {
@@ -1570,10 +1735,15 @@ object TextComponentHelper {
                                         }
                                     }
                                 }
+                                withArgCount = withComponents.size
                                 if (withComponents.isNotEmpty()) {
                                     subMap["with"] = withComponents
                                 }
                             }
+                        }
+                        val javaNeed = javaSlotUsage(javaKey)
+                        if (javaNeed.needed > withArgCount) {
+                            warnings?.add("Java translate 模板需要 ${javaNeed.needed} 个参数，但只提供了 $withArgCount 个参数；按 Java 实测规则会整条模板原样显示")
                         }
                         }
                     }
@@ -1695,7 +1865,7 @@ object TextComponentHelper {
      * Java 的 extra 会继承父样式。为了输出可读，先把继承字段显式下沉，再展平成一级 extra，
      * 最后合并相邻且样式完全相同的 text 片段。
      */
-    private fun flattenJavaJsonExtras(json: String): String {
+    fun flattenJavaJsonExtras(json: String): String {
         val root = runCatching { JsonParser.parseString(json).asJsonObject }.getOrNull()
             ?: return json
         val flat = mutableListOf<JsonObject>()
@@ -1821,47 +1991,65 @@ object TextComponentHelper {
                     currentStyle = if ('§' in body) unknownStyle else desired
                 }
                 ComponentType.TRANSLATE -> {
-                    item["translate"] = component.content
+                    val bedrockKey = convertTranslateKeyToBedrock(component.content)
+                    item["translate"] = bedrockKey
                     if (component.content == SIMPLE_TRANSLATE_KEY) {
                         // marker 原样保留，由 Simpler translate 生成器替换。
                     } else {
-                    if (component.subComponents.any { it.type == SubComponentType.FALLBACK }) {
-                        warnings?.add("基岩版不支持 translate 的 fallback，已忽略")
-                    }
-                    if (component.subComponents.isNotEmpty()) {
-                        val withSubComponent = withSubComponent(component, warnings)
-                        if (withSubComponent != null) {
-                            val jsonMode = withSubComponent.type == SubComponentType.WITH_JSON
-                            // with：纯文本参数 -> text；JSON 嵌套组件 -> 基岩 rawtext 对象列表
-                            // （基岩 rawtext 的 with 支持 {"rawtext":[...]}，可含嵌套 translate）
-                            val items = parseWithItems(withSubComponent.content, jsonMode)
-                            if (jsonMode && items.isEmpty() && withSubComponent.content.isNotBlank()) {
-                                warnings?.add("with(JSON) 解析失败，已忽略该 with")
-                            }
-                            val withRawtext = mutableListOf<Any>()
-                            for (item in items) {
-                                if (item.json != null) {
-                                    jsonWithToBedrock(
-                                        filterJsonSelectors(
-                                            item.json, SelectorType.BEDROCK, context,
-                                            nbtSyntax, target, warnings
-                                        ),
-                                        warnings,
-                                        withRawtext
-                                    )
-                                } else {
-                                    withRawtext.add(
-                                        mapOf<String, Any>(
-                                            "text" to processSectionCodesToBedrock(item.raw, mNHandling, mnCFEnabled)
+                        if (component.subComponents.any { it.type == SubComponentType.FALLBACK }) {
+                            warnings?.add("基岩版不支持 translate 的 fallback，已忽略")
+                        }
+                        var withArgCount = 0
+                        val withRawtext = mutableListOf<Any>()
+                        if (component.subComponents.isNotEmpty()) {
+                            val withSubComponent = withSubComponent(component, warnings)
+                            if (withSubComponent != null) {
+                                val jsonMode = withSubComponent.type == SubComponentType.WITH_JSON
+                                // with：纯文本参数 -> text；JSON 嵌套组件 -> 基岩 rawtext 对象列表
+                                // （基岩 rawtext 的 with 支持 {"rawtext":[...]}，可含嵌套 translate）
+                                val items = parseWithItems(withSubComponent.content, jsonMode)
+                                if (jsonMode && items.isEmpty() && withSubComponent.content.isNotBlank()) {
+                                    warnings?.add("with(JSON) 解析失败，已忽略该 with")
+                                }
+                                for (item in items) {
+                                    if (item.json != null) {
+                                        jsonWithToBedrock(
+                                            filterJsonSelectors(
+                                                item.json, SelectorType.BEDROCK, context,
+                                                nbtSyntax, target, warnings
+                                            ),
+                                            warnings,
+                                            withRawtext
                                         )
-                                    )
+                                    } else {
+                                        withRawtext.add(
+                                            mapOf<String, Any>(
+                                                "text" to processSectionCodesToBedrock(item.raw, mNHandling, mnCFEnabled)
+                                            )
+                                        )
+                                    }
+                                }
+                                withArgCount = withRawtext.size
+                                if (withRawtext.isNotEmpty()) {
+                                    item["with"] = mapOf("rawtext" to withRawtext)
                                 }
                             }
-                            if (withRawtext.isNotEmpty()) {
-                                item["with"] = mapOf("rawtext" to withRawtext)
-                            }
                         }
-                    }
+                        val withNeed = bedrockSlotUsage(bedrockKey)
+                        if (withNeed.positionalMax > withArgCount) {
+                            warnings?.add(
+                                "基岩 translate 模板引用了 %%${withNeed.positionalMax}，但只有 $withArgCount 个参数；缺参的位置槽会显示成 %N"
+                            )
+                        } else if (withNeed.sequential > withArgCount) {
+                            warnings?.add(
+                                "基岩 translate 模板有 ${withNeed.sequential} 个 %%s 顺序槽，但只有 $withArgCount 个参数；超出部分会显示为空"
+                            )
+                        }
+                        if (withArgCount > 0 && hasConditionalWithArg(withRawtext)) {
+                            warnings?.add(
+                                "基岩 translate 的 with 含 selector/score；未命中时服务端会删除该参数，模板槽位（包括语言键里的参数）会前移或缺项（位置槽缺参会显示成 %N）"
+                            )
+                        }
                     }
                 }
                 ComponentType.SCORE -> {
@@ -2789,10 +2977,11 @@ object TextComponentHelper {
                             warnings?.add("基岩 with 的 translate 组件样式未保留")
                         }
                         val keyEl = o.get("translate")
-                        val key = if (keyEl.isJsonPrimitive) keyEl.asString else {
+                        val rawKey = if (keyEl.isJsonPrimitive) keyEl.asString else {
                             warnings?.add("基岩 with 里的 translate 键不是字符串，已按 JSON 文本转换")
                             keyEl.toString()
                         }
+                        val key = if (rawKey == SIMPLE_TRANSLATE_KEY) rawKey else convertTranslateKeyToBedrock(rawKey)
                         val m = mutableMapOf<String, Any>("translate" to key)
                         o.get("with")?.let { m["with"] = bedrockWithValue(it, warnings) }
                         out.add(m)

@@ -120,12 +120,10 @@ class SimpleTranslatePlannerTest {
 
         assertEquals(3, result.java.size)
         assertTrue(result.java[0], result.java[0].contains("execute as @a[tag=a] run tellraw @s"))
-        assertTrue(result.java[0], result.java[0].contains("\"Hello \""))
-        assertTrue(result.java[0], result.java[0].contains("\"A\""))
-        assertTrue(result.java[0], result.java[0].contains("\"!\""))
+        assertTrue(result.java[0], result.java[0].contains("\"Hello A!\""))
 
         assertTrue(result.java[1], result.java[1].contains("unless entity @s[tag=a]"))
-        assertTrue(result.java[1], result.java[1].contains("\"B\""))
+        assertTrue(result.java[1], result.java[1].contains("\"Hello B!\""))
 
         // token 前后有内容 -> 未命中任何行的收件人收到去掉 token 的完整消息
         assertTrue(result.java[2], result.java[2].contains("unless entity @s[tag=a]"))
@@ -154,7 +152,7 @@ class SimpleTranslatePlannerTest {
             ),
             includeDefaultFallback = false
         )
-        assertTrue(result.java[0], result.java[0].contains("\"b\""))
+        assertTrue(result.java[0], result.java[0].contains("\"Hello b!\""))
         assertFalse(result.java[0], result.java[0].contains("\"c\""))
     }
 
@@ -171,7 +169,7 @@ class SimpleTranslatePlannerTest {
         assertEquals(2, result.java.size)
         assertTrue(result.java[0], result.java[0].contains("execute as @a[tag=a]"))
         assertTrue(result.java[1], result.java[1].contains("execute as @a unless entity @s[tag=a]"))
-        assertTrue(result.java[1], result.java[1].contains("\"all\""))
+        assertTrue(result.java[1], result.java[1].contains("\"Hello all!\""))
     }
 
     @Test
@@ -263,7 +261,7 @@ class SimpleTranslatePlannerTest {
             includeDefaultFallback = false
         )
         assertFalse(result.java[0], result.java[0].contains(":{}"))
-        assertTrue(result.java[0], result.java[0].contains("\"text\":\"\""))
+        assertTrue(result.java[0], result.java[0].contains("\"Hello !\""))
     }
 
     @Test
@@ -296,5 +294,107 @@ class SimpleTranslatePlannerTest {
         val bedrock = TextComponentHelper.convertToBedrockJson(listOf(token), warnings = warnings)
         assertTrue(bedrock, bedrock.contains("\"translate\":\"${TextComponentHelper.SIMPLE_TRANSLATE_KEY}\""))
         assertTrue(warnings.isEmpty())
+    }
+
+    @Test
+    fun bedrockConditionalPadsEmptyArgToAvoidPercentFallback() {
+        val warnings = mutableListOf<String>()
+        val result = SimpleTranslatePlanner.plan(
+            table = Table(rows = listOf(Row(params = "tag=a", content = listOf(WithArgDraft.Text("A"))))),
+            javaMessageJson = """{"translate":"__simpler_translate__"}""",
+            bedrockMessageJson = """{"rawtext":[{"translate":"__simpler_translate__"}]}""",
+            javaSelector = "@a",
+            bedrockSelector = "@a",
+            javaPrefix = null,
+            bedrockPrefix = null,
+            includeDefaultFallback = false,
+            context = null,
+            nbtSyntax = VersionDiff.NbtSyntax.MODERN,
+            target = VersionSpec.LATEST,
+            mNHandling = "font",
+            mnCFEnabled = false,
+            separatorAsTextComponent = false,
+            bedrockColorToRgb = true,
+            warnings = warnings
+        )
+        val cmd = result.bedrock.single()
+        val json = com.google.gson.JsonParser.parseString(cmd.substringAfter("tellraw @s ")).asJsonObject
+        val row = json.getAsJsonArray("rawtext")[0].asJsonObject
+        assertEquals("%%2", row.get("translate").asString)
+        val with = row.getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(3, with.size())
+        assertEquals("@s[tag=a]", with[0].asJsonObject.get("selector").asString)
+        assertEquals("A", with[1].asJsonObject.get("text").asString)
+        assertEquals("", with[2].asJsonObject.get("text").asString)
+    }
+
+    @Test
+    fun bedrockConditionalMultiItemContentUsesNestedTranslateConcat() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(
+                        params = "tag=a",
+                        content = listOf(
+                            WithArgDraft.Text("A", color = "red"),
+                            WithArgDraft.Text("B")
+                        )
+                    )
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        val cmd = result.bedrock.single()
+        val json = com.google.gson.JsonParser.parseString(cmd.substringAfter("tellraw @s ")).asJsonObject
+        val row = json.getAsJsonArray("rawtext")[0].asJsonObject
+        val with = row.getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(3, with.size())
+        val content = with[1].asJsonObject
+        assertTrue(content.toString(), content.has("translate") && content.get("translate").asString.startsWith("%%s"))
+        assertFalse(content.toString(), content.has("rawtext"))
+        // 样式在行内容里结束，尾部必须补 §r
+        assertTrue(cmd, cmd.contains("§r"))
+    }
+
+    @Test
+    fun bedrockStyledRowContentResetsStyleAfterToken() {
+        val result = plan(
+            Table(rows = listOf(Row(params = "tag=a", content = listOf(WithArgDraft.Text("A", color = "red")))))
+        )
+        val cmd = result.bedrock.single()
+        assertTrue(cmd, cmd.contains("§cA"))
+        val idxA = cmd.indexOf("§cA")
+        val idxReset = cmd.indexOf("§r", idxA)
+        assertTrue(cmd, idxReset > idxA)
+    }
+
+    @Test
+    fun bedrockConditionalPadsTwiceWhenContentCanVanish() {
+        val warnings = mutableListOf<String>()
+        val result = SimpleTranslatePlanner.plan(
+            table = Table(rows = listOf(Row(params = "tag=a", content = listOf(WithArgDraft.Selector("@s[tag=b]"))))),
+            javaMessageJson = """{"translate":"__simpler_translate__"}""",
+            bedrockMessageJson = """{"rawtext":[{"translate":"__simpler_translate__"}]}""",
+            javaSelector = "@a",
+            bedrockSelector = "@a",
+            javaPrefix = null,
+            bedrockPrefix = null,
+            includeDefaultFallback = false,
+            context = null,
+            nbtSyntax = VersionDiff.NbtSyntax.MODERN,
+            target = VersionSpec.LATEST,
+            mNHandling = "font",
+            mnCFEnabled = false,
+            separatorAsTextComponent = false,
+            bedrockColorToRgb = true,
+            warnings = warnings
+        )
+        val cmd = result.bedrock.single()
+        val json = com.google.gson.JsonParser.parseString(cmd.substringAfter("tellraw @s ")).asJsonObject
+        val with = json.getAsJsonArray("rawtext")[0].asJsonObject
+            .getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(4, with.size())
+        assertEquals("", with[2].asJsonObject.get("text").asString)
+        assertEquals("", with[3].asJsonObject.get("text").asString)
     }
 }

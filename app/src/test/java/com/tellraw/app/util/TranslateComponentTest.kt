@@ -340,4 +340,94 @@ class TranslateComponentTest {
         assertTrue(commands[1].contains("tellraw @s"))
     }
 
+
+    @Test
+    fun translateKeyPlaceholdersConvertPerEdition() {
+        val bedrockStyle = TextComponent(
+            ComponentType.TRANSLATE, "%%2『传送主城』",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"},{"text":"B"}]"""))
+        )
+        val java = TextComponentHelper.convertToJavaJson(listOf(bedrockStyle))
+        assertTrue(java, java.contains("\"translate\":\"%2\$s『传送主城』\""))
+        val bedrock = TextComponentHelper.convertToBedrockJson(listOf(bedrockStyle))
+        assertTrue(bedrock, bedrock.contains("\"translate\":\"%%2『传送主城』\""))
+
+        val javaStyle = TextComponent(
+            ComponentType.TRANSLATE, "%1\$s 和 %2\$s",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"},{"text":"B"}]"""))
+        )
+        val bedrock2 = TextComponentHelper.convertToBedrockJson(listOf(javaStyle))
+        assertTrue(bedrock2, bedrock2.contains("\"translate\":\"%%1 和 %%2\""))
+        val java2 = TextComponentHelper.convertToJavaJson(listOf(javaStyle))
+        assertTrue(java2, java2.contains("\"translate\":\"%1\$s 和 %2\$s\""))
+
+        val langKey = TextComponent(
+            ComponentType.TRANSLATE, "multiplayer.player.joined",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"Steve"}]"""))
+        )
+        assertTrue(
+            TextComponentHelper.convertToJavaJson(listOf(langKey))
+                .contains("\"translate\":\"multiplayer.player.joined\"")
+        )
+        assertTrue(
+            TextComponentHelper.convertToBedrockJson(listOf(langKey))
+                .contains("\"translate\":\"multiplayer.player.joined\"")
+        )
+    }
+
+    @Test
+    fun translateTemplateMissingArgsWarnsForEachEdition() {
+        val bedrockStyle = TextComponent(
+            ComponentType.TRANSLATE, "%%2『传送主城』",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"}]"""))
+        )
+        val bw = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(bedrockStyle), warnings = bw)
+        assertTrue(bw.toString(), bw.any { it.contains("%%2") && it.contains("1 个参数") })
+
+        val javaStyle = TextComponent(
+            ComponentType.TRANSLATE, "%2\$s『传送主城』",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"}]"""))
+        )
+        val jw = mutableListOf<String>()
+        TextComponentHelper.convertToJavaJson(listOf(javaStyle), warnings = jw)
+        assertTrue(jw.toString(), jw.any { it.contains("Java translate") && it.contains("1 个参数") })
+    }
+
+    @Test
+    fun bedrockConditionalWithArgWarnsPositionalSlotRisk() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%2『传送主城』",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"selector":"@s[scores={menu=1}]"},{"text":"A"}]"""
+                )
+            )
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertTrue(warnings.toString(), warnings.any { it.contains("含 selector/score") })
+    }
+
+    @Test
+    fun translatePreviewSupportsBedrockSlots() {
+        assertEquals("A『传送主城』", TranslatePreview.render("%%2『传送主城』", listOf("X", "A")))
+        assertEquals("[A][B][]", TranslatePreview.render("[%%s][%%s][%%s]", listOf("A", "B")))
+        assertEquals("[%0]", TranslatePreview.render("[%%0]", listOf("A")))
+        assertEquals("[%]", TranslatePreview.render("[%%]", listOf("A")))
+        assertEquals("[%2]", TranslatePreview.render("[%%2]", listOf("A")))
+    }
+
+    @Test
+    fun conditionalRawtextParserDropsPaddingEmptyArg() {
+        val raw = """{"rawtext":[
+            {"translate":"%%2","with":{"rawtext":[{"selector":"@s[tag=a]"},{"text":"A"},{"text":""}]}}
+        ]}"""
+        val rows = ConditionalRawtextConverter.parse(raw)!!
+        assertEquals(1, rows.size)
+        val content = com.google.gson.JsonParser.parseString(rows[0].contentJson).asJsonArray
+        assertEquals(1, content.size())
+        assertEquals("A", content[0].asJsonObject.get("text").asString)
+    }
 }
