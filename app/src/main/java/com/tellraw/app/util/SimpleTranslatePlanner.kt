@@ -40,7 +40,9 @@ object SimpleTranslatePlanner {
     data class Table(
         val rows: List<Row> = emptyList(),
         val aliases: List<Alias> = emptyList(),
-        val bedrockFirstMatch: Boolean = false
+        val bedrockFirstMatch: Boolean = false,
+        val scoreMode: Boolean = false,
+        val scoreObjective: String = ""
     )
 
     data class Result(
@@ -77,7 +79,9 @@ object SimpleTranslatePlanner {
             Table(
                 rows = rows,
                 aliases = aliases,
-                bedrockFirstMatch = root.get("bedrockFirstMatch")?.takeIf { it.isJsonPrimitive }?.asBoolean == true
+                bedrockFirstMatch = root.get("bedrockFirstMatch")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
+                scoreMode = root.get("scoreMode")?.takeIf { it.isJsonPrimitive }?.asBoolean == true,
+                scoreObjective = root.get("scoreObjective")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
             )
         }.getOrNull()
     }
@@ -85,6 +89,10 @@ object SimpleTranslatePlanner {
     fun encode(table: Table): String {
         val root = JsonObject()
         root.addProperty("bedrockFirstMatch", table.bedrockFirstMatch)
+        if (table.scoreMode) {
+            root.addProperty("scoreMode", true)
+            root.addProperty("scoreObjective", table.scoreObjective)
+        }
         root.add("rows", JsonArray().apply {
             table.rows.forEach { row ->
                 add(JsonObject().apply {
@@ -155,7 +163,10 @@ object SimpleTranslatePlanner {
         javaRawPrefix: String? = null
     ): Result {
         if (table.rows.isEmpty()) {
-            warnings.add("Simpler translate 没有任何收信人行；token 已忽略")
+            warnings.add(
+                if (table.scoreMode) "分数索引模式没有任何内容行；token 已忽略"
+                else "Simpler translate 没有任何收信人行；token 已忽略"
+            )
             return Result(emptyList(), emptyList(), warnings.distinct())
         }
         val javaHasMarker = hasMarker(javaMessageJson)
@@ -187,13 +198,15 @@ object SimpleTranslatePlanner {
         val prepared = mutableListOf<PreparedRow>()
         var fallbackSeen = false
         table.rows.forEachIndexed { index, row ->
-            val label = "第 ${index + 1} 行"
-            val params = normalizeParams(row.params, label, warnings)
-            if (fallbackSeen) {
-                warnings.add("$label 在无参数回退行之后，永远不会命中，已跳过")
-                return@forEachIndexed
+            val label = if (table.scoreMode) "分数值 ${index + 1}" else "第 ${index + 1} 行"
+            val params = if (table.scoreMode) "" else normalizeParams(row.params, label, warnings)
+            if (!table.scoreMode) {
+                if (fallbackSeen) {
+                    warnings.add("$label 在无参数回退行之后，永远不会命中，已跳过")
+                    return@forEachIndexed
+                }
+                if (params.isBlank()) fallbackSeen = true
             }
-            if (params.isBlank()) fallbackSeen = true
 
             val contents = applyAliases(row.content)
             val components = draftsToComponents(contents, label, warnings)
@@ -218,10 +231,22 @@ object SimpleTranslatePlanner {
                 warnings.add("$label 无法把内容替换进消息 JSON，已跳过")
                 return@forEachIndexed
             }
-            prepared.add(PreparedRow(index, params, rowJava, rawtextItems(rowBedrock), params.isBlank()))
+            prepared.add(
+                PreparedRow(
+                    index, params, rowJava, rawtextItems(rowBedrock), params.isBlank(),
+                    bedrockContentItems = rawtextItems(bedrockContent)
+                )
+            )
         }
         if (prepared.isEmpty()) {
             return Result(emptyList(), emptyList(), warnings.distinct())
+        }
+        if (table.scoreMode) {
+            return planScoreMode(
+                table, prepared, javaMessageJson, bedrockMessageJson,
+                javaSelector, bedrockSelector, javaPrefix, bedrockPrefix,
+                includeDefaultFallback, context, nbtSyntax, target, warnings
+            )
         }
 
         val baseJavaSelector = javaSelector.ifBlank { "@a" }
@@ -245,9 +270,11 @@ object SimpleTranslatePlanner {
                     )
                 )
             } else {
+                // 与当前行互斥的较早行不需要排除，也不应因此触发“无法精确排除”提醒
+                val relevantEarlier = earlierJava.filter { !provablyDisjoint(it, row.params) }
                 java.add(
                     javaAsCommand(
-                        baseJavaSelector, row.params, earlierJava, row.javaJson, javaPrefix,
+                        baseJavaSelector, row.params, relevantEarlier, row.javaJson, javaPrefix,
                         context, nbtSyntax, target, warnings,
                         allowMultiCmdTag, chainAnchor, javaRawPrefix, row.index
                     )
@@ -278,6 +305,151 @@ object SimpleTranslatePlanner {
         }
 
         return Result(java, bedrock, warnings.distinct())
+    }
+
+    private fun planScoreMode(
+        table: Table,
+        prepared: List<PreparedRow>,
+        javaMessageJson: String,
+        bedrockMessageJson: String,
+        javaSelector: String,
+        bedrockSelector: String,
+        javaPrefix: String?,
+        bedrockPrefix: String?,
+        includeDefaultFallback: Boolean,
+        context: Context?,
+        nbtSyntax: VersionDiff.NbtSyntax,
+        target: VersionSpec?,
+        warnings: MutableList<String>
+    ): Result {
+        val objective = table.scoreObjective.trim()
+        if (objective.isEmpty()) {
+            warnings.add("分数索引模式需要填写记分项 objective")
+            return Result(emptyList(), emptyList(), warnings.distinct())
+        }
+        if (objective.any { it.isWhitespace() || it in ",{}[]" }) {
+            warnings.add("记分项名称「$objective」包含空格、逗号或括号，无法生成")
+            return Result(emptyList(), emptyList(), warnings.distinct())
+        }
+        val count = prepared.size
+        val baseJavaSelector = javaSelector.ifBlank { "@a" }
+        val baseBedrockSelector = bedrockSelector.ifBlank { "@a" }
+        val java = mutableListOf<String>()
+
+        prepared.forEachIndexed { i, row ->
+            val value = i + 1
+            val rowSelector = appendScoresCondition(baseJavaSelector, "$objective=$value", warnings)
+            java.add(
+                javaAsCommand(
+                    rowSelector, "", emptyList(), row.javaJson, javaPrefix,
+                    context, nbtSyntax, target, warnings
+                )
+            )
+        }
+        if (includeDefaultFallback) {
+            val defaultJava = replaceJavaMarker(javaMessageJson, null) ?: javaMessageJson
+            val filteredBase = filterJava(baseJavaSelector, context, nbtSyntax, target, warnings)
+            if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
+                warnings.add("目标版本不支持 execute；分数索引的越界/无分数回退无法排除已命中的玩家")
+            } else {
+                val base = javaPrefix?.trim()?.takeIf { it.isNotEmpty() } ?: "execute"
+                java.add(
+                    "$base as $filteredBase unless entity @s[scores={$objective=1..$count}] run tellraw @s $defaultJava"
+                )
+            }
+        }
+
+        val defaultBedrockItems = rawtextItems(
+            replaceBedrockMarker(bedrockMessageJson, emptyList()) ?: bedrockMessageJson
+        )
+        val scoreArgs = JsonArray()
+        scoreArgs.add(JsonObject().apply {
+            add("score", JsonObject().apply {
+                addProperty("name", "*")
+                addProperty("objective", objective)
+            })
+        })
+        prepared.forEach { row -> scoreArgs.add(bundleBedrockContentArg(row.bedrockContentItems)) }
+        val scoreComponent = JsonObject().apply {
+            addProperty("translate", "%%%%s")
+            add("with", JsonObject().apply { add("rawtext", scoreArgs) })
+        }
+        val rowBedrockItems = rawtextItems(
+            replaceBedrockMarker(bedrockMessageJson, listOf(scoreComponent)) ?: bedrockMessageJson
+        )
+        val raw = rawtextJson(rowBedrockItems)
+        val bedrock = mutableListOf<String>()
+        val gatedSelector = filterBedrock(
+            appendScoresCondition(baseBedrockSelector, "$objective=1..$count", warnings),
+            context, nbtSyntax, target, warnings
+        )
+        val base = bedrockPrefix?.trim()?.takeIf { it.isNotEmpty() } ?: "execute"
+        if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
+            bedrock.add("tellraw $gatedSelector $raw")
+        } else {
+            bedrock.add("$base as $gatedSelector run tellraw @s $raw")
+        }
+        if (includeDefaultFallback) {
+            val defRaw = rawtextJson(defaultBedrockItems)
+            if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
+                warnings.add("目标版本不支持 execute；分数索引的越界/无分数回退无法排除已命中的玩家")
+            } else {
+                val filteredBase = filterBedrock(baseBedrockSelector, context, nbtSyntax, target, warnings)
+                bedrock.add(
+                    "$base as $filteredBase unless entity @s[scores={$objective=1..$count}] run tellraw @s $defRaw"
+                )
+            }
+        }
+        return Result(java, bedrock, warnings.distinct())
+    }
+
+    private fun appendScoresCondition(
+        baseSelector: String,
+        condition: String,
+        warnings: MutableList<String>
+    ): String {
+        val trimmed = baseSelector.trim().ifBlank { "@a" }
+        val open = trimmed.indexOf('[')
+        if (open < 0 || !trimmed.endsWith("]")) return "$trimmed[scores={$condition}]"
+        val inner = trimmed.substring(open + 1, trimmed.lastIndexOf(']'))
+        val parts = splitTopLevel(inner, ',').toMutableList()
+        val scoreIndex = parts.indexOfFirst { it.trim().startsWith("scores=") }
+        if (scoreIndex < 0) {
+            parts.add("scores={$condition}")
+            return trimmed.substring(0, open + 1) + parts.joinToString(",") + "]"
+        }
+        val existing = parts[scoreIndex].trim().removePrefix("scores=").trim()
+        if (existing.startsWith("{") && existing.endsWith("}")) {
+            val key = condition.substringBefore('=')
+            val keyPattern = Regex("(?:^|,)\\s*" + Regex.escape(key) + "\\s*=")
+            val mergedInner = existing.substring(1, existing.length - 1).trim()
+            if (keyPattern.containsMatchIn(mergedInner)) {
+                warnings.add("基础选择器已包含同一记分项 $key 的 scores 条件；分数索引模式未追加 scores 条件，可能与所选分数冲突")
+                return trimmed
+            }
+            val newScores = if (mergedInner.isEmpty()) "{$condition}" else "{${mergedInner},$condition}"
+            parts[scoreIndex] = "scores=$newScores"
+            return trimmed.substring(0, open + 1) + parts.joinToString(",") + "]"
+        }
+        warnings.add("基础选择器的 scores 条件无法合并；分数索引模式未追加 scores 条件")
+        return trimmed
+    }
+
+    private fun bundleBedrockContentArg(items: List<JsonElement>): JsonElement {
+        if (items.isEmpty()) return JsonObject().apply { addProperty("text", "") }
+        val single = items.singleOrNull()
+        val singleObj = single?.takeIf { it.isJsonObject }?.asJsonObject
+        val mayVanish = singleObj?.let { it.has("selector") || it.has("score") } == true
+        val hasStyle = items.any { '§' in it.toString() }
+        if (items.size == 1 && !mayVanish && !hasStyle) return single!!.deepCopy()
+        val list = items.map { it.deepCopy() }.toMutableList()
+        if (hasStyle) list.add(JsonObject().apply { addProperty("text", "§r") })
+        return JsonObject().apply {
+            addProperty("translate", "%%s".repeat(list.size))
+            add("with", JsonObject().apply {
+                add("rawtext", JsonArray().apply { list.forEach { add(it) } })
+            })
+        }
     }
 
     // ---------------------------------------------------------------- 命令拼装
@@ -399,9 +571,10 @@ object SimpleTranslatePlanner {
                     )
                 )
             } else {
+                val relevantEarlier = earlier.filter { !provablyDisjoint(it, row.params) }
                 out.add(
                     bedrockAsCommand(
-                        baseSelector, row.params, earlier, row.bedrockItems, prefix,
+                        baseSelector, row.params, relevantEarlier, row.bedrockItems, prefix,
                         context, nbtSyntax, target, warnings
                     )
                 )
@@ -479,7 +652,7 @@ object SimpleTranslatePlanner {
     ): List<String> {
         val rows = JsonArray()
         val earlierInverted = mutableListOf<Pair<String, String>>()
-        var canExcludeEarlier = true
+        val earlierRows = mutableListOf<Pair<String, List<Pair<String, String>>>>()
         var fallback: PreparedRow? = null
         var overlapWarned = false
 
@@ -536,27 +709,36 @@ object SimpleTranslatePlanner {
                 return@forEach
             }
             val exclusions = usableEarlier(paramKeys(row.params))
-            if (!canExcludeEarlier || exclusions.size < earlierInverted.size) warnOverlap()
+            val usedParts = exclusions.toSet()
+            val uncovered = earlierRows.any { (earlierParams, parts) ->
+                parts.none { it.second in usedParts } && !provablyDisjoint(earlierParams, row.params)
+            }
+            if (uncovered) warnOverlap()
             addConditional(
                 (listOf(row.params) + exclusions).joinToString(","),
                 row.bedrockItems
             )
+            val parts = mutableListOf<Pair<String, String>>()
             val inverted = invertParams(row.params)
-            if (inverted == null) {
-                canExcludeEarlier = false
-            } else {
+            if (inverted != null) {
                 splitTopLevel(inverted, ',').forEach { part ->
                     val eq = indexOfTopLevel(part, '=')
-                    if (eq > 0) earlierInverted.add(part.substring(0, eq).trim() to part)
+                    if (eq > 0) {
+                        val pair = part.substring(0, eq).trim() to part
+                        parts.add(pair)
+                        earlierInverted.add(pair)
+                    }
                 }
             }
+            earlierRows.add(row.params to parts)
         }
 
         val wantsFallback = fallback != null || includeDefaultFallback
         if (wantsFallback) {
             val items = fallback?.bedrockItems ?: defaultItems
             val exclusions = usableEarlier(emptySet())
-            if (exclusions.size < earlierInverted.size || !canExcludeEarlier) {
+            val usedParts = exclusions.toSet()
+            if (earlierRows.any { (_, parts) -> parts.none { it.second in usedParts } }) {
                 warnOverlap()
             }
             addConditional(exclusions.joinToString(","), items)
@@ -580,7 +762,8 @@ object SimpleTranslatePlanner {
         val params: String,
         val javaJson: String,
         val bedrockItems: List<JsonElement>,
-        val fallback: Boolean
+        val fallback: Boolean,
+        val bedrockContentItems: List<JsonElement> = emptyList()
     )
 
     // ---------------------------------------------------------------- 内容模型
@@ -788,6 +971,133 @@ object SimpleTranslatePlanner {
         return trimmed.substring(0, open + 1) + inner + joiner + p + "]"
     }
 
+    private fun parseParamsByKey(params: String): Map<String, List<String>> {
+        val out = linkedMapOf<String, MutableList<String>>()
+        splitTopLevel(params, ',').forEach { part ->
+            val eq = indexOfTopLevel(part, '=')
+            if (eq > 0) {
+                val key = part.substring(0, eq).trim()
+                val value = part.substring(eq + 1).trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) out.getOrPut(key) { mutableListOf() }.add(value)
+            }
+        }
+        return out
+    }
+
+    /**
+     * 仅对能确定互斥的条件返回 true（例如同一分数的不同值/不相交区间、不同 team/type/name、tag=x 与 tag=!x）。
+     * 不确定时一律返回 false，保证不会漏掉真正可能重叠的提醒。
+     */
+    private fun provablyDisjoint(a: String, b: String): Boolean {
+        if (a.isBlank() || b.isBlank()) return false
+        val pa = parseParamsByKey(a)
+        val pb = parseParamsByKey(b)
+        if (pa.isEmpty() || pb.isEmpty()) return false
+        for ((key, valuesA) in pa) {
+            val valuesB = pb[key] ?: continue
+            for (va in valuesA) for (vb in valuesB) {
+                if (selectorValuesDisjoint(key, va, vb)) return true
+            }
+        }
+        return false
+    }
+
+    private fun selectorValuesDisjoint(key: String, a: String, b: String): Boolean = when (key) {
+        "scores" -> scoresConditionDisjoint(a, b)
+        "tag" -> {
+            val na = normalizeNegatedSelectorValue(a)
+            val nb = normalizeNegatedSelectorValue(b)
+            if (na == null || nb == null) false
+            else na.first != nb.first && na.second == nb.second
+        }
+        "team", "name", "type", "family" -> {
+            val na = normalizeNegatedSelectorValue(a)
+            val nb = normalizeNegatedSelectorValue(b)
+            if (na == null || nb == null) {
+                false
+            } else when {
+                na.first != nb.first -> na.second == nb.second
+                !na.first && !nb.first -> na.second != nb.second
+                else -> false
+            }
+        }
+        else -> false
+    }
+
+    private fun normalizeNegatedSelectorValue(raw: String): Pair<Boolean, String>? {
+        val trimmed = raw.trim()
+        val negated = trimmed.startsWith("!")
+        val body = (if (negated) trimmed.drop(1) else trimmed)
+            .trim().removeSurrounding("\"")
+        if (body.isEmpty()) return null
+        if (body.any { it.isWhitespace() || it in ",{}[]!*" }) return null
+        return negated to body
+    }
+
+    private fun scoresConditionDisjoint(a: String, b: String): Boolean {
+        val sa = a.trim()
+        val sb = b.trim()
+        if (!sa.startsWith("{") || !sa.endsWith("}") || !sb.startsWith("{") || !sb.endsWith("}")) return false
+        val mapA = parseScoreEntries(sa.substring(1, sa.length - 1))
+        val mapB = parseScoreEntries(sb.substring(1, sb.length - 1))
+        for ((objective, specsA) in mapA) {
+            val specsB = mapB[objective] ?: continue
+            for (va in specsA) for (vb in specsB) {
+                if (scoreSpecsDisjoint(va, vb)) return true
+            }
+        }
+        return false
+    }
+
+    private fun parseScoreEntries(inner: String): Map<String, List<String>> {
+        val out = linkedMapOf<String, MutableList<String>>()
+        splitTopLevel(inner, ',').forEach { part ->
+            val eq = indexOfTopLevel(part, '=')
+            if (eq > 0) {
+                val key = part.substring(0, eq).trim()
+                val value = part.substring(eq + 1).trim()
+                if (key.isNotEmpty() && value.isNotEmpty()) out.getOrPut(key) { mutableListOf() }.add(value)
+            }
+        }
+        return out
+    }
+
+    private fun scoreSpecsDisjoint(a: String, b: String): Boolean {
+        val sa = a.trim()
+        val sb = b.trim()
+        if (sa.startsWith("!") || sb.startsWith("!")) {
+            val negA = sa.startsWith("!")
+            val negB = sb.startsWith("!")
+            if (negA == negB) return false
+            val va = (if (negA) sa.drop(1) else sa).trim()
+            val vb = (if (negB) sb.drop(1) else sb).trim()
+            return va == vb && va.toLongOrNull() != null
+        }
+        val ia = parseScoreInterval(sa) ?: return false
+        val ib = parseScoreInterval(sb) ?: return false
+        val aLo: Long? = ia.first
+        val aHi: Long? = ia.second
+        val bLo: Long? = ib.first
+        val bHi: Long? = ib.second
+        val aBelow = aHi != null && (bLo == null || bLo > aHi)
+        val bBelow = bHi != null && (aLo == null || aLo > bHi)
+        return aBelow || bBelow
+    }
+
+    private fun parseScoreInterval(spec: String): Pair<Long?, Long?>? {
+        val s = spec.trim()
+        if (s.isEmpty() || s.startsWith("!")) return null
+        if (".." in s) {
+            val parts = s.split("..", limit = 2)
+            val lo = parts[0].trim().let { if (it.isEmpty()) null else (it.toLongOrNull() ?: return null) }
+            val hi = parts[1].trim().let { if (it.isEmpty()) null else (it.toLongOrNull() ?: return null) }
+            if (lo != null && hi != null && lo > hi) return null
+            return lo to hi
+        }
+        val v = s.toLongOrNull() ?: return null
+        return v to v
+    }
+
     private fun normalizeParams(raw: String, label: String, warnings: MutableList<String>): String {
         var p = raw.trim().trimStart(',').trimEnd(',')
         if (p.startsWith("@")) {
@@ -801,10 +1111,42 @@ object SimpleTranslatePlanner {
             p = p.substring(1, p.length - 1).trim()
             warnings.add("$label 参数外层的 [] 已去掉")
         }
-        if (p.contains(']') || p.contains('[')) {
+        if (!hasBalancedBrackets(p)) {
             warnings.add("$label 参数里含有未配对的 []，生成结果可能无效")
         }
         return p
+    }
+
+    private fun hasBalancedBrackets(text: String): Boolean {
+        var depth = 0
+        var quote: Char? = null
+        var escaped = false
+        for (ch in text) {
+            if (escaped) {
+                escaped = false
+                continue
+            }
+            if (ch == '\\') {
+                escaped = true
+                continue
+            }
+            if (quote != null) {
+                if (ch == quote) quote = null
+                continue
+            }
+            if (ch == '"' || ch == '\'') {
+                quote = ch
+                continue
+            }
+            when (ch) {
+                '[' -> depth++
+                ']' -> {
+                    depth--
+                    if (depth < 0) return false
+                }
+            }
+        }
+        return depth == 0
     }
 
     private fun filterJava(

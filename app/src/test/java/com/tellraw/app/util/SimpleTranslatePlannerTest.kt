@@ -397,4 +397,318 @@ class SimpleTranslatePlannerTest {
         assertEquals("", with[2].asJsonObject.get("text").asString)
         assertEquals("", with[3].asJsonObject.get("text").asString)
     }
+
+    @Test
+    fun scoreModeEncodesAndRestoresFields() {
+        val table = Table(
+            rows = listOf(Row(content = listOf(WithArgDraft.Text("A")))),
+            scoreMode = true,
+            scoreObjective = "answer"
+        )
+        val decoded = SimpleTranslatePlanner.decode(SimpleTranslatePlanner.encode(table))!!
+        assertTrue(decoded.scoreMode)
+        assertEquals("answer", decoded.scoreObjective)
+        assertEquals(1, decoded.rows.size)
+    }
+
+    @Test
+    fun scoreModeJavaSplitsByScoreValue() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(content = listOf(WithArgDraft.Text("A"))),
+                    Row(content = listOf(WithArgDraft.Text("B")))
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            )
+        )
+        assertEquals(3, result.java.size)
+        assertTrue(result.java[0], result.java[0].contains("execute as @a[scores={t=1}] run tellraw @s"))
+        assertTrue(result.java[0], result.java[0].contains("\"Hello A!\""))
+        assertTrue(result.java[1], result.java[1].contains("execute as @a[scores={t=2}] run tellraw @s"))
+        assertTrue(result.java[1], result.java[1].contains("\"Hello B!\""))
+        assertTrue(result.java[2], result.java[2].contains("unless entity @s[scores={t=1..2}]"))
+        assertTrue(result.java[2], result.java[2].contains("\"Hello !\""))
+    }
+
+    @Test
+    fun scoreModeBedrockUsesScoreIndexComponent() {
+        val warnings = mutableListOf<String>()
+        val result = SimpleTranslatePlanner.plan(
+            table = Table(
+                rows = listOf(
+                    Row(content = listOf(WithArgDraft.Text("A"))),
+                    Row(content = listOf(WithArgDraft.Text("B")))
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            javaMessageJson = """{"translate":"__simpler_translate__"}""",
+            bedrockMessageJson = """{"rawtext":[{"translate":"__simpler_translate__"}]}""",
+            javaSelector = "@a",
+            bedrockSelector = "@a",
+            javaPrefix = null,
+            bedrockPrefix = null,
+            includeDefaultFallback = false,
+            context = null,
+            nbtSyntax = VersionDiff.NbtSyntax.MODERN,
+            target = VersionSpec.LATEST,
+            mNHandling = "font",
+            mnCFEnabled = false,
+            separatorAsTextComponent = false,
+            bedrockColorToRgb = true,
+            warnings = warnings
+        )
+        val cmd = result.bedrock.single()
+        assertTrue(cmd, cmd.contains("execute as @a[scores={t=1..2}] run tellraw @s"))
+        val json = com.google.gson.JsonParser.parseString(cmd.substringAfter("tellraw @s ")).asJsonObject
+        val row = json.getAsJsonArray("rawtext")[0].asJsonObject
+        assertEquals("%%%%s", row.get("translate").asString)
+        val with = row.getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(3, with.size())
+        assertEquals("*", with[0].asJsonObject.getAsJsonObject("score").get("name").asString)
+        assertEquals("t", with[0].asJsonObject.getAsJsonObject("score").get("objective").asString)
+        assertEquals("A", with[1].asJsonObject.get("text").asString)
+        assertEquals("B", with[2].asJsonObject.get("text").asString)
+    }
+
+    @Test
+    fun scoreModeBedrockKeepsSurroundingTextAndDefaultFallback() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(content = listOf(WithArgDraft.Text("A"))),
+                    Row(content = listOf(WithArgDraft.Text("B")))
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            )
+        )
+        assertEquals(2, result.bedrock.size)
+        val main = result.bedrock[0]
+        assertTrue(main, main.contains("execute as @a[scores={t=1..2}] run tellraw @s"))
+        assertTrue(main, main.contains("\"translate\":\"%%%%s\""))
+        assertTrue(main, main.contains("{\"score\":{\"name\":\"*\",\"objective\":\"t\"}}"))
+        assertTrue(main, main.contains("\"Hello \""))
+        assertTrue(main, main.contains("\"!\""))
+        val fallback = result.bedrock[1]
+        assertTrue(fallback, fallback.contains("unless entity @s[scores={t=1..2}]"))
+        assertTrue(fallback, fallback.contains("\"Hello \""))
+        assertTrue(fallback, fallback.contains("\"!\""))
+    }
+
+    @Test
+    fun scoreModeMergesScoresIntoExistingSelectorParams() {
+        val result = SimpleTranslatePlanner.plan(
+            table = Table(
+                rows = listOf(Row(content = listOf(WithArgDraft.Text("A")))),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            javaMessageJson = """{"translate":"__simpler_translate__"}""",
+            bedrockMessageJson = """{"rawtext":[{"translate":"__simpler_translate__"}]}""",
+            javaSelector = "@a[tag=vip]",
+            bedrockSelector = "@a[tag=vip]",
+            javaPrefix = null,
+            bedrockPrefix = null,
+            includeDefaultFallback = false,
+            context = null,
+            nbtSyntax = VersionDiff.NbtSyntax.MODERN,
+            target = VersionSpec.LATEST,
+            mNHandling = "font",
+            mnCFEnabled = false,
+            separatorAsTextComponent = false,
+            bedrockColorToRgb = true,
+            warnings = mutableListOf()
+        )
+        assertTrue(result.java.single(), result.java.single().contains("execute as @a[tag=vip,scores={t=1}]"))
+        assertTrue(result.bedrock.single(), result.bedrock.single().contains("execute as @a[tag=vip,scores={t=1..1}]"))
+    }
+
+    @Test
+    fun scoreModeMultiItemContentBundlesIntoSingleArgument() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(
+                        content = listOf(
+                            WithArgDraft.Text("A", color = "red"),
+                            WithArgDraft.Text("B")
+                        )
+                    )
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            includeDefaultFallback = false
+        )
+        val cmd = result.bedrock.single()
+        val json = com.google.gson.JsonParser.parseString(cmd.substringAfter("tellraw @s ")).asJsonObject
+        val scoreComp = json.getAsJsonArray("rawtext")
+            .first { it.isJsonObject && it.asJsonObject.get("translate")?.asString == "%%%%s" }.asJsonObject
+        val with = scoreComp.getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(2, with.size())
+        val arg = with[1].asJsonObject
+        assertTrue(arg.toString(), arg.get("translate").asString.startsWith("%%s"))
+        assertTrue(cmd, cmd.contains("§r"))
+    }
+
+    @Test
+    fun scoreModeRequiresObjective() {
+        val result = plan(
+            Table(
+                rows = listOf(Row(content = listOf(WithArgDraft.Text("A")))),
+                scoreMode = true,
+                scoreObjective = "  "
+            )
+        )
+        assertTrue(result.java.isEmpty())
+        assertTrue(result.bedrock.isEmpty())
+        assertTrue(result.warnings.any { it.contains("objective") })
+    }
+
+    @Test
+    fun bedrockConditionalNoOverlapWarningForDisjointScoreRows() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "scores={answer=1}", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "scores={answer=2}", content = listOf(WithArgDraft.Text("B"))),
+                    Row(params = "scores={answer=3..4}", content = listOf(WithArgDraft.Text("C")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun bedrockConditionalWarnsWhenScoreRangesOverlap() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "scores={answer=1..3}", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "scores={answer=2}", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun disjointEarlierRowsDoNotTriggerExclusionWarnings() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "tag=!a", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "tag=a", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false,
+            bedrockFirstMatch = true
+        )
+        assertTrue(result.java.toString() + result.warnings, result.java.none { it.contains("无法精确表达反选") })
+        assertTrue(result.warnings.toString(), result.warnings.none { it.contains("无法精确表达反选") })
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+        // 第二行不应带针对第一行的排除条件（tag=!a 与 tag=a 互斥）
+        assertFalse(result.java[1], result.java[1].contains("unless entity @s[tag=!a]"))
+    }
+
+    @Test
+    fun scoreModeOldTargetDoesNotWarnAboutTellrawGating() {
+        val result = plan(
+            Table(
+                rows = listOf(Row(content = listOf(WithArgDraft.Text("A")))),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            includeDefaultFallback = false,
+            target = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 12, 2))
+        )
+        assertTrue(result.warnings.toString(), result.warnings.none { it.contains("tellraw 选择器门控") })
+    }
+
+    @Test
+    fun bedrockConditionalDoesNotWarnForDisjointScoreRows() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "scores={answer=1}", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "scores={answer=2}", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun bedrockConditionalWarnsForOverlappingScoreRows() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "scores={answer=1..3}", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "scores={answer=2}", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun bedrockConditionalDoesNotWarnForDisjointTeamRows() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "team=red", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "team=blue", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun javaExclusionsSkipDisjointEarlierRowsWithoutWarning() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "tag=!a", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "tag=a", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertFalse(result.java[1], result.java[1].contains("unless entity"))
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("无法精确表达") })
+    }
+
+    @Test
+    fun bedrockFirstMatchSkipsDisjointEarlierRows() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "tag=!a", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "tag=a", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false,
+            bedrockFirstMatch = true
+        )
+        assertFalse(result.bedrock[1], result.bedrock[1].contains("unless entity"))
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("无法精确表达") })
+    }
+
+    @Test
+    fun balancedBracketsInParamsDoNotWarn() {
+        val result = plan(
+            Table(rows = listOf(Row(params = "nbt={foo:[1,2]}", content = listOf(WithArgDraft.Text("A"))))),
+            includeDefaultFallback = false
+        )
+        assertTrue(result.warnings.toString(), result.warnings.none { it.contains("未配对") })
+    }
 }
