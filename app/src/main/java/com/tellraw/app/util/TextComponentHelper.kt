@@ -1448,15 +1448,66 @@ object TextComponentHelper {
         return SlotUsage(posMax, seq)
     }
 
-    private fun hasConditionalWithArg(value: Any?): Boolean = when (value) {
-        is Map<*, *> -> {
-            val selector = value["selector"]
-            (selector is String && '[' in selector) ||
-                value.containsKey("score") ||
-                value.values.any { hasConditionalWithArg(it) }
+    private fun bedrockPositionalIndices(key: String): Set<Int> {
+        val out = mutableSetOf<Int>()
+        var i = 0
+        while (i < key.length) {
+            if (key[i] == '%' && i + 1 < key.length && key[i + 1] == '%') {
+                val j0 = i + 2
+                if (j0 < key.length && key[j0] == 's') {
+                    i = j0 + 1
+                    continue
+                }
+                var j = j0
+                var num = 0
+                var hasNum = false
+                while (j < key.length && key[j].isDigit()) {
+                    hasNum = true
+                    num = num * 10 + (key[j] - '0')
+                    j++
+                }
+                if (hasNum) {
+                    if (num >= 1) out.add(num)
+                    i = j
+                } else {
+                    i += 2
+                }
+            } else {
+                i++
+            }
         }
-        is Iterable<*> -> value.any { hasConditionalWithArg(it) }
-        else -> false
+        return out
+    }
+
+    private fun isEmptyTextArg(value: Any?): Boolean {
+        val map = value as? Map<*, *> ?: return false
+        val text = map["text"] as? String ?: return false
+        return text.isEmpty() && map.keys.all { it == "text" }
+    }
+
+    /**
+     * 单槽条件行 + 尾部显式空文本占位（命中显示内容，未命中落空）在实测规则下是安全的，不再提醒。
+     */
+    private fun isSafelyPaddedConditional(
+        key: String,
+        withRawtext: List<Any>,
+        need: SlotUsage
+    ): Boolean {
+        if (need.sequential != 0 || need.positionalMax <= 0) return false
+        val slots = bedrockPositionalIndices(key)
+        if (slots.size != 1 || slots.first() != need.positionalMax) return false
+        val n = need.positionalMax
+        if (withRawtext.size <= n) return false
+        val risky = withRawtext.indices.count { hasConditionalWithArg(withRawtext[it]) }
+        if (risky != 1) return false
+        if (!withRawtext.drop(n).all { isEmptyTextArg(it) }) return false
+        return withRawtext.size - 1 >= n
+    }
+
+    private fun hasConditionalWithArg(value: Any?): Boolean {
+        val map = value as? Map<*, *> ?: return false
+        val selector = map["selector"]
+        return (selector is String && '[' in selector) || map.containsKey("score")
     }
 
     /**
@@ -2040,15 +2091,22 @@ object TextComponentHelper {
                             warnings?.add(
                                 "基岩 translate 模板引用了 %%${withNeed.positionalMax}，但只有 $withArgCount 个参数；缺参的位置槽会显示成 %N"
                             )
-                        } else if (withNeed.sequential > withArgCount) {
-                            warnings?.add(
-                                "基岩 translate 模板有 ${withNeed.sequential} 个 %%s 顺序槽，但只有 $withArgCount 个参数；超出部分会显示为空"
-                            )
                         }
-                        if (withArgCount > 0 && hasConditionalWithArg(withRawtext)) {
-                            warnings?.add(
-                                "基岩 translate 的 with 含 selector/score；未命中时服务端会删除该参数，模板槽位（包括语言键里的参数）会前移或缺项（位置槽缺参会显示成 %N）"
-                            )
+                        if (withArgCount > 0) {
+                            val riskyPositions = withRawtext.indices
+                                .filter { hasConditionalWithArg(withRawtext[it]) }
+                                .map { it + 1 }
+                            val usedSlots = maxOf(withNeed.positionalMax, withNeed.sequential)
+                            val affectsUsed = if (usedSlots > 0) {
+                                riskyPositions.any { it <= usedSlots }
+                            } else {
+                                riskyPositions.isNotEmpty()
+                            }
+                            if (affectsUsed && !isSafelyPaddedConditional(bedrockKey, withRawtext, withNeed)) {
+                                warnings?.add(
+                                    "基岩 translate 的 with 含 selector/score；未命中时服务端会删除该参数，模板槽位可能前移或缺项（位置槽缺参会显示成 %N）"
+                                )
+                            }
                         }
                     }
                 }

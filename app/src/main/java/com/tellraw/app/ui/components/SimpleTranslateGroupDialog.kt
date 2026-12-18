@@ -99,16 +99,25 @@ fun SimpleTranslateGroupDialog(
     var bedrockFirstMatch by rememberSaveable(initialBlockJson) {
         mutableStateOf(initialTable?.bedrockFirstMatch == true)
     }
+    var scoreMode by rememberSaveable(initialBlockJson) {
+        mutableStateOf(initialTable?.scoreMode == true)
+    }
+    var scoreObjective by rememberSaveable(initialBlockJson) {
+        mutableStateOf(initialTable?.scoreObjective.orEmpty())
+    }
 
     fun apply() {
-        val problems = validate(rows.toList(), aliases.toList())
+        val problems = validate(rows.toList(), aliases.toList(), scoreMode, scoreObjective)
         if (problems.isNotEmpty()) {
             notice = problems.joinToString("\n")
             return
         }
-        val table = Table(rows.toList(), aliases.toList(), bedrockFirstMatch)
+        val table = Table(
+            rows.toList(), aliases.toList(), bedrockFirstMatch,
+            scoreMode, if (scoreMode) scoreObjective.trim() else ""
+        )
         val notes = buildList {
-            if (rows.size > 1 && rows.take(rows.size - 1).any { it.params.isBlank() }) {
+            if (!scoreMode && rows.size > 1 && rows.take(rows.size - 1).any { it.params.isBlank() }) {
                 add("无参数行不是最后一行，后面的行会被生成器跳过")
             }
         }
@@ -128,19 +137,52 @@ fun SimpleTranslateGroupDialog(
             ) {
                 Text("Simpler translate", style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "收信人选择器 = 主界面选择器 + 这里填的参数。每行只替换消息里 Simpler token 的位置，" +
-                        "token 前后的文字会保留。Java 按行第一匹配。",
+                    if (scoreMode) {
+                        "收信人选择器 = 主界面选择器 + scores={记分项=1..N}。第 N 行由分数值 N 选中：" +
+                            "基岩用分数值动态索引（%%%%s），Java 按分数值拆多条命令；越界/无该分数按未命中处理。"
+                    } else {
+                        "收信人选择器 = 主界面选择器 + 这里填的参数。每行只替换消息里 Simpler token 的位置，" +
+                            "token 前后的文字会保留。Java 按行第一匹配。"
+                    },
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
 
-                Text("收信人参数 → 替换内容", style = MaterialTheme.typography.titleSmall)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Checkbox(
+                        checked = scoreMode,
+                        onCheckedChange = { scoreMode = it }
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Text(
+                        "按分数值选择内容（第 1 行 = 分数 1，第 2 行 = 分数 2…）",
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
+                if (scoreMode) {
+                    OutlinedTextField(
+                        value = scoreObjective,
+                        onValueChange = { scoreObjective = it },
+                        label = { Text("记分项 objective，例如 answer") },
+                        supportingText = { Text("越界/无分数由 scores={记分项=1..N} 门控，按未命中处理") },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+
+                Text(
+                    if (scoreMode) "分数值 → 替换内容" else "收信人参数 → 替换内容",
+                    style = MaterialTheme.typography.titleSmall
+                )
                 rows.forEachIndexed { index, row ->
                     Surface(tonalElevation = 1.dp) {
                         Column(Modifier.padding(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                Text("#${index + 1}", style = MaterialTheme.typography.labelMedium)
-                                if (row.params.isBlank()) {
+                                Text(
+                                    if (scoreMode) "第 ${index + 1} 行（分数 ${index + 1}）" else "#${index + 1}",
+                                    style = MaterialTheme.typography.labelMedium
+                                )
+                                if (!scoreMode && row.params.isBlank()) {
                                     Text(
                                         "  回退行（匹配其余所有人）",
                                         style = MaterialTheme.typography.labelSmall,
@@ -155,14 +197,16 @@ fun SimpleTranslateGroupDialog(
                                     if (expandedId == row.id) expandedId = null
                                 }) { Text("删除") }
                             }
-                            OutlinedTextField(
-                                value = row.params,
-                                onValueChange = { rows[index] = row.copy(params = it) },
-                                label = { Text("参数，例如 tag=vip 或 scores={level=5..}") },
-                                supportingText = { Text("不要写 @a；留空表示“其余所有人”") },
-                                modifier = Modifier.fillMaxWidth(),
-                                singleLine = true
-                            )
+                            if (!scoreMode) {
+                                OutlinedTextField(
+                                    value = row.params,
+                                    onValueChange = { rows[index] = row.copy(params = it) },
+                                    label = { Text("参数，例如 tag=vip 或 scores={level=5..}") },
+                                    supportingText = { Text("不要写 @a；留空表示“其余所有人”") },
+                                    modifier = Modifier.fillMaxWidth(),
+                                    singleLine = true
+                                )
+                            }
                             Text(
                                 contentSummary(row.content),
                                 style = MaterialTheme.typography.labelSmall,
@@ -186,7 +230,7 @@ fun SimpleTranslateGroupDialog(
                     val id = "r${nextRow++}"
                     rows.add(Row(id = id))
                     expandedId = id
-                }) { Text("添加收信人参数") }
+                }) { Text(if (scoreMode) "添加分数值内容" else "添加收信人参数") }
 
                 HorizontalDivider()
                 Text("别名表（只替换整段文字，且只解析一层）", style = MaterialTheme.typography.titleSmall)
@@ -242,16 +286,18 @@ fun SimpleTranslateGroupDialog(
                     aliases.add(Alias(from = "", to = listOf(WithArgDraft.Text(""))))
                 }) { Text("添加别名") }
 
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Checkbox(
-                        checked = bedrockFirstMatch,
-                        onCheckedChange = { bedrockFirstMatch = it }
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(
-                        "基岩也用多条 tellraw 做第一匹配（不用单条条件 rawtext）",
-                        style = MaterialTheme.typography.labelSmall
-                    )
+                if (!scoreMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(
+                            checked = bedrockFirstMatch,
+                            onCheckedChange = { bedrockFirstMatch = it }
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            "基岩也用多条 tellraw 做第一匹配（不用单条条件 rawtext）",
+                            style = MaterialTheme.typography.labelSmall
+                        )
+                    }
                 }
 
                 HorizontalDivider()
@@ -312,20 +358,38 @@ private fun nextRowNumber(rows: List<Row>): Int {
     return max + 1
 }
 
-private fun validate(rows: List<Row>, aliases: List<Alias>): List<String> {
+private fun validate(
+    rows: List<Row>,
+    aliases: List<Alias>,
+    scoreMode: Boolean = false,
+    scoreObjective: String = ""
+): List<String> {
     val problems = mutableListOf<String>()
-    if (rows.isEmpty()) problems.add("至少添加一条收信人参数")
+    if (rows.isEmpty()) {
+        problems.add(if (scoreMode) "至少添加一条内容" else "至少添加一条收信人参数")
+    }
+    if (scoreMode) {
+        val obj = scoreObjective.trim()
+        if (obj.isEmpty()) {
+            problems.add("分数索引模式需要填写记分项 objective")
+        } else if (obj.any { it.isWhitespace() || it in ",{}[]" }) {
+            problems.add("记分项名称不能包含空格、逗号或括号")
+        }
+    }
     val seenParams = mutableSetOf<String>()
     rows.forEachIndexed { index, row ->
-        val p = row.params.trim()
-        if (p.startsWith("@")) {
-            problems.add("第 ${index + 1} 行不要写 @a/@p；只写方括号里的参数")
-        }
-        if (p.isNotEmpty() && !seenParams.add(p)) {
-            problems.add("第 ${index + 1} 行的参数与前面重复；第一匹配下它永远不会命中")
+        val label = if (scoreMode) "分数值 ${index + 1}" else "第 ${index + 1} 行"
+        if (!scoreMode) {
+            val p = row.params.trim()
+            if (p.startsWith("@")) {
+                problems.add("$label 不要写 @a/@p；只写方括号里的参数")
+            }
+            if (p.isNotEmpty() && !seenParams.add(p)) {
+                problems.add("$label 的参数与前面重复；第一匹配下它永远不会命中")
+            }
         }
         if (!WithArgCodec.isComplete(row.content)) {
-            problems.add("第 ${index + 1} 行有未填完的文本组件（例如空 translate key / score）")
+            problems.add("$label 有未填完的文本组件（例如空 translate key / score）")
         }
     }
     val seenAliases = mutableSetOf<String>()

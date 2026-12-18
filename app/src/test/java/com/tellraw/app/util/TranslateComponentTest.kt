@@ -430,4 +430,116 @@ class TranslateComponentTest {
         assertEquals(1, content.size())
         assertEquals("A", content[0].asJsonObject.get("text").asString)
     }
+
+    @Test
+    fun bedrockConditionalWithWarningOnlyForAffectedOrUnpaddedSlots() {
+        val unpadded = TextComponent(
+            ComponentType.TRANSLATE, "%%2『X』",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"selector":"@s[scores={menu=1}]"},{"text":"A"}]"""
+                )
+            )
+        )
+        val w1 = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(unpadded), warnings = w1)
+        assertTrue(w1.toString(), w1.any { it.contains("含 selector/score") })
+
+        val padded = TextComponent(
+            ComponentType.TRANSLATE, "%%2『X』",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"selector":"@s[scores={menu=1}]"},{"text":"A"},{"text":""}]"""
+                )
+            )
+        )
+        val w2 = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(padded), warnings = w2)
+        assertTrue(w2.toString(), w2.none { it.contains("含 selector/score") })
+
+        val riskyAfterSlot = TextComponent(
+            ComponentType.TRANSLATE, "%%1",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"text":"A"},{"selector":"@s[scores={menu=1}]"}]"""
+                )
+            )
+        )
+        val w3 = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(riskyAfterSlot), warnings = w3)
+        assertTrue(w3.toString(), w3.none { it.contains("含 selector/score") })
+    }
+
+    @Test
+    fun bedrockSequentialMissingSlotsDoNotWarn() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "[%%s][%%s][%%s]",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"},{"text":"B"}]"""))
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertTrue(warnings.toString(), warnings.none { it.contains("顺序槽") })
+    }
+
+    @Test
+    fun bedrockConditionalWarningSkipsSafelyPaddedSingleSlot() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%2",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"selector":"@s[tag=x]"},{"text":"A"},{"text":""}]"""
+                )
+            )
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
+    }
+
+    @Test
+    fun bedrockConditionalWarningSkipsRiskyArgBeyondUsedSlot() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%1",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"text":"A"},{"selector":"@s[tag=x]"}]"""
+                )
+            )
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
+    }
+
+    @Test
+    fun bedrockSequentialMissingSlotDoesNotWarn() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "[%%s][%%s]",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"}]"""))
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertTrue(warnings.toString(), warnings.none { it.contains("顺序槽") })
+    }
+
+    @Test
+    fun nestedConditionalInsideWithDoesNotTriggerOuterSlotWarning() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%1",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"translate":"%%s","with":{"rawtext":[{"selector":"@s[tag=x]"},{"text":"A"}]}}]"""
+                )
+            )
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
+    }
 }
