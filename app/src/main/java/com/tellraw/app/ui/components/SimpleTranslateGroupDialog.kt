@@ -36,9 +36,12 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import com.google.gson.JsonParser
 import com.tellraw.app.R
 import com.tellraw.app.util.CommandInputParser
+import com.tellraw.app.util.ConditionalRawtextConverter
 import com.tellraw.app.util.SimpleTranslatePlanner
 import com.tellraw.app.util.SimpleTranslatePlanner.Alias
 import com.tellraw.app.util.SimpleTranslatePlanner.Row
@@ -311,20 +314,24 @@ fun SimpleTranslateGroupDialog(
                 )
                 TextButton(onClick = {
                     val looksBedrock = restoreInput.contains("\"rawtext\"")
-                    val javaRows = if (looksBedrock) emptyList()
+                    val javaRestore = if (looksBedrock) RestoreResult(emptyList())
                     else restoreRowsFromJava(restoreInput, context, VersionDiff.NbtSyntax.MODERN)
-                    val bedrockRows = if (looksBedrock || javaRows.isEmpty()) {
+                    val bedrockRestore = if (looksBedrock || javaRestore.rows.isEmpty()) {
                         restoreRowsFromBedrock(restoreInput)
-                    } else emptyList()
-                    val restored = javaRows.ifEmpty { bedrockRows }
-                    if (restored.isEmpty()) {
+                    } else RestoreResult(emptyList())
+                    val restored = if (javaRestore.rows.isNotEmpty()) javaRestore else bedrockRestore
+                    if (restored.rows.isEmpty()) {
                         notice = "没有识别到可还原的收信人内容"
                     } else {
                         rows.clear()
-                        restored.forEachIndexed { i, row -> rows.add(row.copy(id = "r$i")) }
-                        nextRow = restored.size
+                        restored.rows.forEachIndexed { i, row -> rows.add(row.copy(id = "r$i")) }
+                        nextRow = restored.rows.size
                         expandedId = null
-                        notice = "已还原 ${restored.size} 条" + if (javaRows.isNotEmpty()) " Java 收信人内容" else "基岩条件内容"
+                        scoreMode = restored.scoreMode
+                        scoreObjective = if (restored.scoreMode) restored.scoreObjective else ""
+                        notice = "已还原 ${restored.rows.size} 条" +
+                            if (javaRestore.rows.isNotEmpty()) " Java 收信人内容" else " 基岩条件内容" +
+                            if (restored.scoreMode) "（分数索引：${restored.scoreObjective}）" else ""
                     }
                 }) { Text("还原到参数表") }
                 if (notice.isNotBlank()) {
@@ -372,8 +379,8 @@ private fun validate(
         val obj = scoreObjective.trim()
         if (obj.isEmpty()) {
             problems.add("分数索引模式需要填写记分项 objective")
-        } else if (obj.any { it.isWhitespace() || it in ",{}[]" }) {
-            problems.add("记分项名称不能包含空格、逗号或括号")
+        } else if (obj.any { it.isWhitespace() || it in ",{}[]=" }) {
+            problems.add("记分项名称不能包含空格、逗号、括号或等号")
         }
     }
     val seenParams = mutableSetOf<String>()
@@ -407,28 +414,81 @@ private fun validate(
 private fun contentSummary(args: List<WithArgDraft>): String =
     WithArgCodec.serialize(args).let { if (it.length <= 100) it else it.take(100) + "…" }
 
-private fun restoreRowsFromJava(
+internal data class RestoreResult(
+    val rows: List<Row>,
+    val scoreMode: Boolean = false,
+    val scoreObjective: String = ""
+)
+
+private data class ParsedJavaLine(
+    val params: String,
+    val content: List<WithArgDraft>,
+    val prefix: String
+)
+
+internal fun restoreRowsFromJava(
     text: String,
-    context: android.content.Context,
+    context: android.content.Context?,
     nbtSyntax: VersionDiff.NbtSyntax
-): List<Row> {
-    val out = mutableListOf<Row>()
-    var id = 0
-    text.lines().map { it.trim() }.filter { it.isNotEmpty() }.forEach { line ->
+): RestoreResult {
+    val lines = text.lines().map { it.trim() }.filter { it.isNotEmpty() }.mapNotNull { line ->
         val parsed = runCatching { CommandInputParser.parse(line, context, nbtSyntax) }.getOrNull()
-            ?: return@forEach
+            ?: return@mapNotNull null
         val args = runCatching { parseJavaContent(parsed.javaJson) }.getOrNull()
-            ?: return@forEach
-        if (args.isEmpty()) return@forEach
-        val execAs = Regex("\\bas\\s+(@[aepnrs](?:\\[[^\\]]*\\])?)")
-            .find(parsed.executePrefix.orEmpty())?.groupValues?.getOrNull(1)
-        val selector = execAs ?: parsed.selector ?: "@a"
+            ?: return@mapNotNull null
+        if (args.isEmpty()) return@mapNotNull null
+        val prefix = parsed.executePrefix.orEmpty()
+        val selector = findLastAsSelector(prefix) ?: parsed.selector ?: "@a"
         val params = if ('[' in selector && selector.endsWith("]")) {
             selector.substringAfter('[').dropLast(1)
         } else ""
-        out.add(Row(id = "r${id++}", params = params, content = args))
+
+        ParsedJavaLine(params, args, prefix)
     }
-    return out
+    if (lines.isEmpty()) return RestoreResult(emptyList())
+
+    // 识别分数索引模式生成的 Java 多条命令：as <base>[scores={obj=1}], [scores={obj=2}], ...
+    val scoreCandidates = lines.filterNot { it.prefix.contains(" unless entity @s[scores=") }
+    val scoreEntry = Regex("(?:^|,)\\s*scores\\s*=\\s*\\{\\s*([^,{}]+?)\\s*=\\s*(\\d+)\\s*\\}\\s*(?=,|$)")
+    var scoreObjective: String? = null
+    var allScoreRows = scoreCandidates.isNotEmpty()
+    val strippedRows = mutableListOf<Pair<String, List<WithArgDraft>>>()
+    for ((index, line) in scoreCandidates.withIndex()) {
+        val match = scoreEntry.find(line.params)
+        if (match == null) {
+            allScoreRows = false
+            break
+        }
+        val objective = match.groupValues[1].trim()
+        val value = match.groupValues[2].toIntOrNull()
+        if (objective.isEmpty() || value != index + 1) {
+            allScoreRows = false
+            break
+        }
+        if (scoreObjective == null) scoreObjective = objective
+        else if (scoreObjective != objective) {
+            allScoreRows = false
+            break
+        }
+        val remaining = (line.params.substring(0, match.range.first) +
+            line.params.substring(match.range.last + 1)).trim().trim(',').trim()
+        strippedRows.add(remaining to line.content)
+    }
+    if (allScoreRows && scoreObjective != null && strippedRows.isNotEmpty()) {
+        return RestoreResult(
+            rows = strippedRows.mapIndexed { i, (params, content) ->
+                Row(id = "r$i", params = params, content = content)
+            },
+            scoreMode = true,
+            scoreObjective = scoreObjective
+        )
+    }
+
+    return RestoreResult(
+        rows = lines.mapIndexed { i, line ->
+            Row(id = "r$i", params = line.params, content = line.content)
+        }
+    )
 }
 
 /** 把 Java 根组件 + extra 拆成平铺的 with 项；否则第一匹配还原会丢掉 extra 里的兄弟组件。 */
@@ -441,24 +501,188 @@ private fun parseJavaContent(json: String): List<WithArgDraft> {
     val flat = JsonArray()
     val own = obj.deepCopy()
     own.remove("extra")
-    flat.add(own)
+    val ownText = own.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+    val placeholder = own.keySet().all { it == "text" } && ownText == ""
+    if (!placeholder) flat.add(own)
     extra.forEach { flat.add(it) }
+    if (flat.size() == 0) return emptyList()
     return WithArgCodec.parseArgs(flat.toString())
 }
 
-private fun restoreRowsFromBedrock(text: String): List<Row> {
-    val start = text.indexOf('{')
-    val end = text.lastIndexOf('}')
-    if (start < 0 || end <= start) return emptyList()
-    val root = runCatching { JsonParser.parseString(text.substring(start, end + 1)) }.getOrNull()
-        ?: return emptyList()
-    val rawtext = root.asJsonObject.getAsJsonArray("rawtext") ?: return emptyList()
-    val out = mutableListOf<Row>()
-    var id = 0
-    rawtext.forEach { el ->
+/** 从 execute 前缀里取最后一个顶层 `as <selector>`；选择器内的空格/嵌套括号/引号都按原样保留。 */
+private fun findLastAsSelector(prefix: String): String? {
+    val tokens = topLevelTokens(prefix)
+    var found: String? = null
+    for (i in 0 until tokens.size - 1) {
+        if (tokens[i] == "as" && tokens[i + 1].startsWith("@")) found = tokens[i + 1]
+    }
+    return found
+}
+
+private fun topLevelTokens(text: String): List<String> {
+    val out = mutableListOf<String>()
+    val cur = StringBuilder()
+    var bracket = 0
+    var brace = 0
+    var quote: Char? = null
+    var i = 0
+    fun flush() {
+        if (cur.isNotEmpty()) {
+            out.add(cur.toString())
+            cur.setLength(0)
+        }
+    }
+    while (i < text.length) {
+        val c = text[i]
+        if (quote != null) {
+            cur.append(c)
+            if (c == '\\' && i + 1 < text.length) {
+                cur.append(text[i + 1])
+                i += 2
+                continue
+            }
+            if (c == quote) quote = null
+            i++
+            continue
+        }
+        when (c) {
+            '"', '\'' -> { quote = c; cur.append(c) }
+            '[', '{' -> { bracket++; cur.append(c) }
+            ']', '}' -> { if (bracket > 0) bracket--; if (brace > 0) brace--; cur.append(c) }
+            ' ', '\t', '\n', '\r' -> if (bracket == 0 && brace == 0) flush() else cur.append(c)
+            else -> cur.append(c)
+        }
+        i++
+    }
+    flush()
+    return out
+}
+
+private fun extractRawtextElements(text: String): List<JsonElement> {
+    val out = mutableListOf<JsonElement>()
+    var i = 0
+    while (i < text.length) {
+        if (text[i] != '{') { i++; continue }
+        var depth = 0
+        var quote: Char? = null
+        var escaped = false
+        var j = i
+        var end = -1
+        while (j < text.length) {
+            val c = text[j]
+            if (quote != null) {
+                if (escaped) escaped = false
+                else if (c == '\\') escaped = true
+                else if (c == quote) quote = null
+            } else when (c) {
+                '"' -> quote = c
+                '{' -> depth++
+                '}' -> { depth--; if (depth == 0) { end = j; break } }
+            }
+            j++
+        }
+        if (end < 0) break
+        val obj = runCatching { JsonParser.parseString(text.substring(i, end + 1)).asJsonObject }.getOrNull()
+        obj?.get("rawtext")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { out.add(it) }
+        i = end + 1
+    }
+    return out
+}
+
+private fun unwrapScoreContentArg(arg: JsonElement): List<JsonElement> {
+    val obj = arg.takeIf { it.isJsonObject }?.asJsonObject ?: return listOf(arg)
+    val innerKey = obj.get("translate")?.takeIf { it.isJsonPrimitive }?.asString
+    val inner = obj.get("with")?.takeIf { it.isJsonObject }
+        ?.asJsonObject?.getAsJsonArray("rawtext")
+    if (innerKey != null && Regex("^(?:%%s)+$").matches(innerKey) && inner != null) {
+        val items = inner.map { it.deepCopy() }.toMutableList()
+        val last = items.lastOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+        if (last != null && last.keySet().all { it == "text" } &&
+            last.get("text")?.takeIf { it.isJsonPrimitive }?.asString == "§r"
+        ) {
+            items.removeAt(items.size - 1)
+        }
+        return items
+    }
+    return listOf(arg)
+}
+
+internal fun restoreRowsFromBedrock(text: String): RestoreResult {
+    val elements = extractRawtextElements(text)
+    if (elements.isEmpty()) return RestoreResult(emptyList())
+
+    // 分数索引模式：translate "%%%%s" + with.rawtext[score(...), row1, row2, ...]
+    val scoreRows = mutableListOf<Row>()
+    var objective: String? = null
+    var sawScore = false
+    var scoreBroken = false
+    for (el in elements) {
+        val row = el.takeIf { it.isJsonObject }?.asJsonObject ?: continue
+        val key = row.get("translate")?.takeIf { it.isJsonPrimitive }?.asString ?: continue
+        if (key != "%%%%s") continue
+        val args = row.get("with")?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.getAsJsonArray("rawtext") ?: continue
+        val scoreObj = args.firstOrNull()?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.get("score")?.takeIf { it.isJsonObject }?.asJsonObject
+        val objName = scoreObj?.get("objective")?.takeIf { it.isJsonPrimitive }?.asString
+        if (objName == null) { scoreBroken = true; break }
+        if (objective == null) objective = objName else if (objective != objName) {
+            scoreBroken = true; break
+        }
+        sawScore = true
+        for (i in 1 until args.size()) {
+            val content = JsonArray()
+            unwrapScoreContentArg(args[i]).forEach { content.add(it) }
+            val drafts = runCatching { WithArgCodec.parseArgs(content.toString()) }.getOrNull()
+                ?: continue
+            if (drafts.isNotEmpty()) {
+                scoreRows.add(Row(id = "s${scoreRows.size}", content = drafts))
+            }
+        }
+    }
+    if (sawScore && !scoreBroken && scoreRows.isNotEmpty()) {
+        return RestoreResult(
+            rows = scoreRows.mapIndexed { i, row -> row.copy(id = "r$i") },
+            scoreMode = true,
+            scoreObjective = objective.orEmpty()
+        )
+    }
+
+    // 常规 conditional rawtext：过滤掉周围文本，只把 translate 条件行交给转换器处理
+    val condArray = JsonArray()
+    elements.forEach { el ->
+        val o = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
+        val key = o.get("translate")?.takeIf { it.isJsonPrimitive }?.asString ?: return@forEach
+        val args = o.get("with")?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.getAsJsonArray("rawtext") ?: return@forEach
+        val selector = args.firstOrNull()?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.get("selector")?.takeIf { it.isJsonPrimitive }?.asString
+            ?: return@forEach
+        if ("%%" in key && selector.startsWith("@")) condArray.add(el.deepCopy())
+    }
+    if (condArray.size() > 0) {
+        val condJson = JsonObject().apply { add("rawtext", condArray) }.toString()
+        val parsed = ConditionalRawtextConverter.parse(condJson).orEmpty()
+        val restored = parsed.mapNotNull { cr ->
+            val drafts = runCatching { WithArgCodec.parseArgs(cr.contentJson) }
+                .getOrNull()?.toMutableList() ?: return@mapNotNull null
+            val last = drafts.lastOrNull() as? WithArgDraft.Text
+            if (last != null && last.text == "§r" && last.color == null && last.retained.isEmpty()) {
+                drafts.removeAt(drafts.size - 1)
+            }
+            if (drafts.isEmpty()) null else Row(params = cr.params, content = drafts)
+        }
+        if (restored.isNotEmpty()) {
+            return RestoreResult(rows = restored.mapIndexed { i, row -> row.copy(id = "r$i") })
+        }
+    }
+
+    // 非生成器格式的兜底：仍按 selector + 后面参数还原
+    val fallback = mutableListOf<Row>()
+    elements.forEach { el ->
         val row = el.takeIf { it.isJsonObject }?.asJsonObject ?: return@forEach
-        val with = row.getAsJsonObject("with") ?: return@forEach
-        val args = with.getAsJsonArray("rawtext") ?: return@forEach
+        val args = row.get("with")?.takeIf { it.isJsonObject }
+            ?.asJsonObject?.getAsJsonArray("rawtext") ?: return@forEach
         if (args.size() < 2) return@forEach
         val selector = args[0].takeIf { it.isJsonObject }
             ?.asJsonObject?.get("selector")?.takeIf { it.isJsonPrimitive }?.asString
@@ -475,7 +699,7 @@ private fun restoreRowsFromBedrock(text: String): List<Row> {
         }
         val drafts = runCatching { WithArgCodec.parseArgs(content.toString()) }.getOrNull()
             ?: return@forEach
-        if (drafts.isNotEmpty()) out.add(Row(id = "b${id++}", params = params, content = drafts))
+        if (drafts.isNotEmpty()) fallback.add(Row(id = "b${fallback.size}", params = params, content = drafts))
     }
-    return out
+    return RestoreResult(rows = fallback.mapIndexed { i, row -> row.copy(id = "r$i") })
 }

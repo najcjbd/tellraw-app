@@ -674,4 +674,18 @@ class ExecuteConverterAuditTest {
         assertTrue(plan.commands.any { it.contains("at @s run tellraw @r") })
     }
 
+
+    @Test
+    fun modifierHasitemAbsenceAndAirAreRemovedWithWarning() {
+        val (zero, zNotes) = conv("execute as @a[hasitem={item=diamond,quantity=0}] run say hi")
+        val zText = zero.orEmpty()
+        assertFalse(zText, zText.contains("count:0"))
+        assertFalse(zText, zText.contains("nbt="))
+        assertTrue(zNotes.any { it.contains("quantity=0") && it.contains("移除") })
+
+        val (air, aNotes) = conv("execute as @a[hasitem={item=air,location=slot.weapon.mainhand}] run say hi")
+        val aText = air.orEmpty()
+        assertFalse(aText, aText.contains("minecraft:air"))
+        assertTrue(aNotes.any { it.contains("item=air") && it.contains("移除") })
+    }
 }

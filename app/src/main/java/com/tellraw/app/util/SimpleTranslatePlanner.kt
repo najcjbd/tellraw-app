@@ -327,8 +327,8 @@ object SimpleTranslatePlanner {
             warnings.add("分数索引模式需要填写记分项 objective")
             return Result(emptyList(), emptyList(), warnings.distinct())
         }
-        if (objective.any { it.isWhitespace() || it in ",{}[]" }) {
-            warnings.add("记分项名称「$objective」包含空格、逗号或括号，无法生成")
+        if (objective.any { it.isWhitespace() || it in ",{}[]=" }) {
+            warnings.add("记分项名称「$objective」包含空格、逗号、括号或等号，无法生成")
             return Result(emptyList(), emptyList(), warnings.distinct())
         }
         val count = prepared.size
@@ -339,6 +339,9 @@ object SimpleTranslatePlanner {
         prepared.forEachIndexed { i, row ->
             val value = i + 1
             val rowSelector = appendScoresCondition(baseJavaSelector, "$objective=$value", warnings)
+            if (rowSelector == null) {
+                return@forEachIndexed
+            }
             java.add(
                 javaAsCommand(
                     rowSelector, "", emptyList(), row.javaJson, javaPrefix,
@@ -379,8 +382,10 @@ object SimpleTranslatePlanner {
         )
         val raw = rawtextJson(rowBedrockItems)
         val bedrock = mutableListOf<String>()
+        val gatedRaw = appendScoresCondition(baseBedrockSelector, "$objective=1..$count", warnings)
+            ?: return Result(java, emptyList(), warnings.distinct())
         val gatedSelector = filterBedrock(
-            appendScoresCondition(baseBedrockSelector, "$objective=1..$count", warnings),
+            gatedRaw,
             context, nbtSyntax, target, warnings
         )
         val base = bedrockPrefix?.trim()?.takeIf { it.isNotEmpty() } ?: "execute"
@@ -407,7 +412,7 @@ object SimpleTranslatePlanner {
         baseSelector: String,
         condition: String,
         warnings: MutableList<String>
-    ): String {
+    ): String? {
         val trimmed = baseSelector.trim().ifBlank { "@a" }
         val open = trimmed.indexOf('[')
         if (open < 0 || !trimmed.endsWith("]")) return "$trimmed[scores={$condition}]"
@@ -424,15 +429,15 @@ object SimpleTranslatePlanner {
             val keyPattern = Regex("(?:^|,)\\s*" + Regex.escape(key) + "\\s*=")
             val mergedInner = existing.substring(1, existing.length - 1).trim()
             if (keyPattern.containsMatchIn(mergedInner)) {
-                warnings.add("基础选择器已包含同一记分项 $key 的 scores 条件；分数索引模式未追加 scores 条件，可能与所选分数冲突")
-                return trimmed
+                warnings.add("基础选择器已包含同一记分项 $key 的 scores 条件，无法安全叠加分数索引门控；已跳过该部分命令")
+                return null
             }
             val newScores = if (mergedInner.isEmpty()) "{$condition}" else "{${mergedInner},$condition}"
             parts[scoreIndex] = "scores=$newScores"
             return trimmed.substring(0, open + 1) + parts.joinToString(",") + "]"
         }
-        warnings.add("基础选择器的 scores 条件无法合并；分数索引模式未追加 scores 条件")
-        return trimmed
+        warnings.add("基础选择器的 scores 条件无法合并，无法安全叠加分数索引门控；已跳过该部分命令")
+        return null
     }
 
     private fun bundleBedrockContentArg(items: List<JsonElement>): JsonElement {
@@ -1010,18 +1015,30 @@ object SimpleTranslatePlanner {
             if (na == null || nb == null) false
             else na.first != nb.first && na.second == nb.second
         }
-        "team", "name", "type", "family" -> {
+        "team", "name", "type" -> {
             val na = normalizeNegatedSelectorValue(a)
             val nb = normalizeNegatedSelectorValue(b)
             if (na == null || nb == null) {
                 false
-            } else when {
-                na.first != nb.first -> na.second == nb.second
-                !na.first && !nb.first -> na.second != nb.second
-                else -> false
+            } else {
+                val va = normalizeTypeValue(key, na.second)
+                val vb = normalizeTypeValue(key, nb.second)
+                when {
+                    va == null || vb == null -> false
+                    na.first != nb.first -> va == vb
+                    !na.first && !nb.first -> va != vb
+                    else -> false
+                }
             }
         }
         else -> false
+    }
+
+    private fun normalizeTypeValue(key: String, value: String): String? {
+        if (key != "type") return value
+        // type=#tag 可能命中多种实体，不能仅凭值不同判定互斥
+        if (value.startsWith("#")) return null
+        return value.removePrefix("minecraft:")
     }
 
     private fun normalizeNegatedSelectorValue(raw: String): Pair<Boolean, String>? {
@@ -1185,25 +1202,24 @@ object SimpleTranslatePlanner {
             if (eq > 0) part.substring(0, eq).trim() else null
         }.toSet()
 
+    /**
+     * 单条条件 row 的补集必须能用一个选择器条件表示：
+     * 只有单个 tag/team 参数才存在这种补集；多个参数是 AND，其补集是 OR，不能用 AND 的选择器表达。
+     */
     private fun invertParams(params: String): String? {
         val parts = splitTopLevel(params, ',')
-        if (parts.isEmpty()) return ""
-        val out = mutableListOf<String>()
-        for (part in parts) {
-            val eq = indexOfTopLevel(part, '=')
-            if (eq <= 0) return null
-            val key = part.substring(0, eq).trim()
-            val value = part.substring(eq + 1).trim()
-            when (key) {
-                "tag", "team" -> {
-                    out.add(if (value.startsWith("!")) "$key=${value.drop(1)}" else "$key=!$value")
-                }
-                // scores 取反的语义是"存在且不等于"，不是补集：没有该分数的人也会漏掉。
-                // 单条条件 rawtext 无法表达"分数不存在", 因此不生成排除，交给重叠提醒。
-                else -> return null
-            }
+        if (parts.size != 1) return null
+        val part = parts[0]
+        val eq = indexOfTopLevel(part, '=')
+        if (eq <= 0) return null
+        val key = part.substring(0, eq).trim()
+        val value = part.substring(eq + 1).trim()
+        return when (key) {
+            "tag", "team" -> if (value.startsWith("!")) "$key=${value.drop(1)}" else "$key=!$value"
+            // scores 取反的语义是"存在且不等于"，不是补集：没有该分数的人也会漏掉。
+            // 单条条件 rawtext 无法表达"分数不存在", 因此不生成排除，交给重叠提醒。
+            else -> null
         }
-        return out.joinToString(",")
     }
 
     private fun splitTopLevel(text: String, separator: Char): List<String> {

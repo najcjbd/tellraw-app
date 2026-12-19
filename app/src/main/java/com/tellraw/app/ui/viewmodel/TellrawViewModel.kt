@@ -424,16 +424,29 @@ class TellrawViewModel @Inject constructor(
         c.type == com.tellraw.app.util.TextComponentHelper.ComponentType.TRANSLATE &&
             c.content == com.tellraw.app.util.TextComponentHelper.SIMPLE_TRANSLATE_KEY
 
-    /** 把 Simpler token 放回消息末尾（先移除旧 token，避免重复）。 */
-    private fun appendSimpleToken(markers: String): String {
+    /** 替换已有 Simpler token（原位保留），没有则放在末尾。 */
+    private fun appendSimpleToken(markers: String): String =
+        placeSimpleToken(markers, null)
+
+    private fun placeSimpleToken(markers: String, insertPosition: Int?): String {
         if (_simpleBlockJson.isBlank()) {
             return com.tellraw.app.util.TextComponentHelper.removeSimpleTranslateBlocks(markers)
         }
+        val token = simpleToken(_simpleBlockJson)
         val components = com.tellraw.app.util.TextComponentHelper
             .parseTextComponents(markers)
-            .filterNot(::isSimpleToken)
             .toMutableList()
-        components.add(simpleToken(_simpleBlockJson))
+        val existing = components.indexOfFirst(::isSimpleToken)
+        if (existing >= 0) {
+            components[existing] = token
+            return com.tellraw.app.util.TextComponentHelper.componentsToText(components)
+        }
+        if (insertPosition != null) {
+            return com.tellraw.app.util.TextComponentHelper.insertComponentAt(
+                markers, insertPosition, token
+            )
+        }
+        components.add(token)
         return com.tellraw.app.util.TextComponentHelper.componentsToText(components)
     }
 
@@ -481,8 +494,9 @@ class TellrawViewModel @Inject constructor(
         }
         
         // 解析当前的带标记符文本，获取旧组件列表
-        val oldComponents = TextComponentHelper.parseTextComponents(_messageInputWithMarkers.value)
-            .filterNot(::isSimpleToken)
+        val allOldComponents = TextComponentHelper.parseTextComponents(_messageInputWithMarkers.value)
+        val simpleIndex = allOldComponents.indexOfFirst(::isSimpleToken)
+        val oldComponents = allOldComponents.filterNot(::isSimpleToken)
         
         // 如果没有旧组件，将前台文本作为纯文本处理
         if (oldComponents.isEmpty()) {
@@ -521,7 +535,23 @@ class TellrawViewModel @Inject constructor(
         }
         
         var markers = TextComponentHelper.componentsToText(newComponents)
-        markers = appendSimpleToken(markers)
+        if (_simpleBlockJson.isNotBlank() && simpleIndex >= 0) {
+            // Simple token 不可见；编辑后按旧可见偏移 + 本次编辑区间把它放回原位置
+            val oldSimpleOffset = allOldComponents.take(simpleIndex)
+                .sumOf { c -> c.content.length + c.subComponents.sumOf { it.content.length } }
+            val edit = TextComponentHelper.diffTextEdit(oldPlainText, frontendMessage)
+            val mapped = when {
+                oldSimpleOffset <= edit.start -> oldSimpleOffset
+                oldSimpleOffset >= edit.start + edit.removedLength ->
+                    oldSimpleOffset + edit.insertedText.length - edit.removedLength
+                else -> edit.start + edit.insertedText.length
+            }.coerceIn(0, frontendMessage.length)
+            markers = TextComponentHelper.insertComponentAt(
+                markers, mapped, simpleToken(_simpleBlockJson)
+            )
+        } else {
+            markers = appendSimpleToken(markers)
+        }
         _messageInputWithMarkers.value = markers
         lastMessageInput = frontendMessage
     }
@@ -953,12 +983,13 @@ class TellrawViewModel @Inject constructor(
     /** 保存 Simpler translate 参数表；生成时由 token 原位替换，不再单独追加输出。 */
     fun setSimpleTranslateOutput(
         blockJson: String,
-        warnings: List<String>
+        warnings: List<String>,
+        insertPosition: Int? = null
     ) {
         setSimpleBlockJson(blockJson)
         _simpleBlockActive.value = blockJson.isNotBlank()
         _simpleTranslateWarnings.value = warnings
-        val markers = appendSimpleToken(_messageInputWithMarkers.value)
+        val markers = placeSimpleToken(_messageInputWithMarkers.value, insertPosition)
         _messageInputWithMarkers.value = markers
         _messageInput.value = TextComponentHelper.stripComponentMarkers(
             TextComponentHelper.removeSimpleTranslateBlocks(markers)

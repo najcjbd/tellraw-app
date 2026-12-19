@@ -74,6 +74,14 @@ class CommandInputParserAuditTest {
 
 
     @Test
+    fun escapedQuoteInTargetSelectorDoesNotSplitCommand() {
+        val r = parse("tellraw @a[name=\"a\\\"b\"] {\"text\":\"hi\"}")
+        assertNotNull(r)
+        assertEquals("@a[name=\"a\\\"b\"]", r!!.selector)
+        assertTrue(r.warnings.toString(), r.javaJson.contains("hi"))
+    }
+
+    @Test
     fun unsupportedStyleFieldsArePreserved() {
         val r = parse(
             """{"text":"A","color":"#12AB34","clickEvent":{"action":"run_command","value":"/say hi"},"font":"minecraft:uniform"}"""
@@ -87,5 +95,12 @@ class CommandInputParserAuditTest {
         assertTrue(java, java.contains("#12AB34"))
         assertTrue(java, java.contains("clickEvent"))
         assertTrue(java, java.contains("minecraft:uniform"))
+    }
+
+    @Test
+    fun primitiveExtraIsDecodedAsText() {
+        val r = parse("""{"text":"A","extra":["B",{"text":"C"}]}""")
+        assertNotNull(r)
+        assertEquals(listOf("A", "B", "C"), r!!.components.map { it.content })
     }
 }

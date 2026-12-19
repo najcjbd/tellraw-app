@@ -104,4 +104,14 @@ class KnownNbtTest {
     @Test fun invalidManualNbtReturnsNull() {
         assertNull(KnownNbt.merge("Health:", mapOf("Health" to "20")))
     }
+
+    @Test fun mergePreservesUnknownNumericSuffixes() {
+        val merged = KnownNbt.merge(
+            """SomeModData:{x:1.0f,flag:1b},Health:20.0f""",
+            mapOf("Health" to "30")
+        )
+        requireNotNull(merged)
+        assertTrue(merged, merged.contains("SomeModData:{x:1.0f,flag:1b}"))
+        assertTrue(merged, merged.contains("Health:30.0f"))
+    }
 }

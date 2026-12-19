@@ -63,6 +63,7 @@ fun MainScreen(
     val chainAnchorEnabled by viewModel.chainAnchorEnabled.collectAsState()
     var showSimpleTranslateGroups by rememberSaveable { mutableStateOf(false) }
     var simpleInitialBlock by rememberSaveable { mutableStateOf<String?>(null) }
+    var simpleInsertPosition by rememberSaveable { mutableStateOf<Int?>(null) }
     val targetVersion by viewModel.targetVersion.collectAsState()
     val javaCommand by viewModel.javaCommand.collectAsState()
     val bedrockCommand by viewModel.bedrockCommand.collectAsState()
@@ -175,6 +176,7 @@ fun MainScreen(
             onNavigateToGrid = onNavigateToGrid,
             onOpenSimpleTranslate = { block ->
                 simpleInitialBlock = block ?: viewModel.currentSimpleBlockJson()
+                simpleInsertPosition = null
                 showSimpleTranslateGroups = true
             },
             onCommaSelected = {
@@ -217,6 +219,7 @@ fun MainScreen(
             onNavigateToGrid = onNavigateToGrid,
             onOpenSimpleTranslate = { block ->
                 simpleInitialBlock = block ?: viewModel.currentSimpleBlockJson()
+                simpleInsertPosition = null
                 showSimpleTranslateGroups = true
             },
             onCommaSelected = {
@@ -444,7 +447,7 @@ fun MainScreen(
         SimpleTranslateGroupDialog(
             initialBlockJson = simpleInitialBlock,
             onComplete = { blockJson, warnings ->
-                viewModel.setSimpleTranslateOutput(blockJson, warnings)
+                viewModel.setSimpleTranslateOutput(blockJson, warnings, simpleInsertPosition)
             },
             onRemove = if (simpleInitialBlock != null) {
                 { viewModel.removeSimpleTranslate() }
@@ -452,6 +455,7 @@ fun MainScreen(
             onDismiss = {
                 showSimpleTranslateGroups = false
                 simpleInitialBlock = null
+                simpleInsertPosition = null
             }
         )
     }
@@ -462,8 +466,10 @@ fun MainScreen(
             state = state,
             simpleMode = simpleTranslateNesting,
             onOpenSimpleTranslate = {
+                val targetPosition = state.targetPosition
                 viewModel.closeWithBuilder()
                 simpleInitialBlock = viewModel.currentSimpleBlockJson()
+                simpleInsertPosition = targetPosition
                 showSimpleTranslateGroups = true
             },
             onDismiss = { viewModel.closeWithBuilder() },

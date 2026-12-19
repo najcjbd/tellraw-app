@@ -2438,6 +2438,20 @@ object ExecuteConverter {
                 }
                 objs.addAll(mapping.items)
             } else {
+                val h = ExecCondSupport.parseHasitemObject(value.removeSurrounding("{", "}"))
+                val plainItem = h.item?.trim()?.removeSurrounding("\"")?.let { ExecCondSupport.stripNs(it) }.orEmpty()
+                if (plainItem.equals("air", ignoreCase = true)) {
+                    reminders.add("hasitem（$value）的 item=air 表示空槽，Java 选择器无法表达；已移除该条件")
+                    continue
+                }
+                if (h.quantity in setOf("0", "0..0")) {
+                    reminders.add("hasitem（$value）的 quantity=0 表示没有该物品，Java 选择器无法表达；已移除该条件")
+                    continue
+                }
+                if (h.quantity == "0..") {
+                    reminders.add("hasitem（$value）的 quantity=0.. 不做过滤，已移除该条件")
+                    continue
+                }
                 val legacy = nbtSyntax == VersionDiff.NbtSyntax.LEGACY
                 val nbt = ExecCondSupport.hasitemObjectToJavaNbt(
                     value.removeSurrounding("{", "}"), legacyCount = legacy, legacySlots = legacy

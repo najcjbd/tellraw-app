@@ -710,10 +710,26 @@ object TextComponentHelper {
                     out.addProperty("fallback", convertTranslateKeyToJava(fallbackEl.asString))
                 }
                 if (o.has("with")) {
-                    out.add("with", normalizeWithJsonForJava(
-                        o.get("with"), mNHandling, mnCFEnabled, context, warnings,
-                        separatorAsTextComponent, nbtSyntax, bedrockColorToRgb, target
-                    ))
+                    val withEl = o.get("with")
+                    val rawtext = withEl?.takeIf { it.isJsonObject }
+                        ?.asJsonObject?.get("rawtext")?.takeIf { it.isJsonArray }
+                    val normalizedWith = if (rawtext != null) {
+                        warnings?.add("嵌套 translate 的 with.rawtext 已展开为 Java with 数组；条件显示语义在 Java 下可能不同")
+                        normalizeWithJsonForJava(
+                            rawtext, mNHandling, mnCFEnabled, context, warnings,
+                            separatorAsTextComponent, nbtSyntax, bedrockColorToRgb, target
+                        )
+                    } else {
+                        normalizeWithJsonForJava(
+                            withEl, mNHandling, mnCFEnabled, context, warnings,
+                            separatorAsTextComponent, nbtSyntax, bedrockColorToRgb, target
+                        )
+                    }
+                    if (normalizedWith.isJsonArray && normalizedWith.asJsonArray.size() == 0) {
+                        out.remove("with")
+                    } else {
+                        out.add("with", normalizedWith)
+                    }
                 }
                 o.get("extra")?.let {
                     out.add("extra", normalizeWithJsonForJava(
@@ -1333,7 +1349,13 @@ object TextComponentHelper {
                 if (j < key.length && key[j].isDigit()) {
                     var k = j
                     while (k < key.length && key[k].isDigit()) k++
-                    sb.append('%').append(key, j, k).append("\$s")
+                    val digits = key.substring(j, k)
+                    if (digits.all { it == '0' }) {
+                        // 基岩 %%0 是字面 %0，不是 Java 的第 0 个槽位
+                        sb.append('%').append(digits)
+                    } else {
+                        sb.append('%').append(digits).append("\$s")
+                    }
                     i = k
                     continue
                 }
@@ -1479,10 +1501,17 @@ object TextComponentHelper {
         return out
     }
 
+    private val EMPTY_TEXT_STYLE_KEYS = setOf(
+        "text", "color", "bold", "italic", "underlined", "strikethrough",
+        "obfuscated", "font", "clickEvent", "hoverEvent", "insertion", "shadow_color"
+    )
+
+    private val SECTION_CODE = Regex("§.")
+
     private fun isEmptyTextArg(value: Any?): Boolean {
         val map = value as? Map<*, *> ?: return false
         val text = map["text"] as? String ?: return false
-        return text.isEmpty() && map.keys.all { it == "text" }
+        return text.replace(SECTION_CODE, "").isEmpty() && map.keys.all { it in EMPTY_TEXT_STYLE_KEYS }
     }
 
     /**

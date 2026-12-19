@@ -542,4 +542,87 @@ class TranslateComponentTest {
         TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
         assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
     }
+
+    @Test
+    fun nestedBedrockWithRawtextBecomesJavaArray() {
+        val parsed = CommandInputParser.parse(
+            """{"rawtext":[{"translate":"O %%1","with":{"rawtext":[{"translate":"I %%1","with":{"rawtext":[{"text":"X"}]}}]}}]}"""
+        )!!
+        val java = parsed.javaJson
+        val root = com.google.gson.JsonParser.parseString(java).asJsonObject
+        val outerWith = root.getAsJsonArray("with")
+        assertNotNull(outerWith)
+        val nested = outerWith[0].asJsonObject
+        assertEquals("I %1\$s", nested.get("translate").asString)
+        assertTrue("嵌套 with.rawtext 应转为 Java 数组：$nested", nested.getAsJsonArray("with") != null)
+        assertFalse("Java 输出不应残留 rawtext：$java", java.contains("rawtext"))
+        assertTrue(parsed.warnings.toString(), parsed.warnings.any { it.contains("with.rawtext") })
+    }
+
+    @Test
+    fun conditionalKeepsLiteralPercentAndZeroIndex() {
+        val rows = ConditionalRawtextConverter.parse(
+            """{"rawtext":[{"translate":"前缀%%2 50%% off","with":{"rawtext":[{"selector":"@s[tag=a]"},{"text":"A"}]}}]}"""
+        )!!
+        val command = ConditionalRawtextConverter.toJava(rows).single()
+        assertTrue(command, command.contains("前缀A 50% off"))
+        assertFalse(command, command.contains("%%"))
+    }
+
+    @Test
+    fun conditionalOldJavaMultipleRowsWarnsFirstMatchLost() {
+        val rows = ConditionalRawtextConverter.parse(
+            """{"rawtext":[
+                {"translate":"%%2","with":{"rawtext":[{"selector":"@s[tag=a]"},{"text":"A"}]}},
+                {"translate":"%%2","with":{"rawtext":[{"selector":"@s[tag=b]"},{"text":"B"}]}}
+            ]}"""
+        )!!
+        val warnings = mutableListOf<String>()
+        val commands = ConditionalRawtextConverter.toJava(
+            rows,
+            target = com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 12, 2)
+            ),
+            warnings = warnings
+        )
+        assertEquals(2, commands.size)
+        assertTrue(commands.all { it.startsWith("tellraw ") })
+        assertTrue(warnings.toString(), warnings.any { it.contains("不支持 execute") })
+    }
+
+    @Test
+    fun translatePreviewShowsWholeRawTemplateWhenArgMissing() {
+        assertEquals("%1\$s：%2\$s", TranslatePreview.render("chat.type.text", listOf("Steve")))
+        assertEquals("%2\$s", TranslatePreview.render("%2\$s", listOf("A")))
+        assertEquals("%s 和 %2\$s", TranslatePreview.render("%s 和 %2\$s", listOf("A")))
+        assertEquals("%0\$s", TranslatePreview.render("%0\$s", listOf("A")))
+    }
+
+    @Test
+    fun bedrockZeroPlaceholderConvertsToLiteralInJava() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%0",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"}]"""))
+        )
+        val java = TextComponentHelper.convertToJavaJson(listOf(comp))
+        assertTrue(java, java.contains("\"translate\":\"%0\""))
+        assertFalse(java, java.contains("%0\$s"))
+        assertEquals("[%0]", TranslatePreview.render("[%%0]", listOf("A")))
+    }
+
+    @Test
+    fun styledEmptyTextStillCountsAsSafePadding() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%2",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"selector":"@s[tag=x]"},{"text":"A"},{"text":"","color":"red"}]"""
+                )
+            )
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
+        assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
+    }
 }

@@ -3982,4 +3982,32 @@ class SelectorConverterTest {
         val bedrockJson = TextFormatter.convertToBedrockJson(componentText, context = context, target = oldBedrock)
         assertTrue("组件内 @n 应被改写：$bedrockJson", bedrockJson.contains("@e[c=1]"))
     }
+
+    @Test
+    fun testEquipmentMainhandNbtConvertsToHasitem() {
+        val (bedrock, _, _) = SelectorConverter.filterSelectorParameters(
+            "@a[nbt={equipment:{mainhand:{id:\"minecraft:diamond_sword\"}}}]",
+            SelectorType.BEDROCK,
+            context
+        )
+        assertTrue("主手 equipment 应转成 hasitem：$bedrock", bedrock.contains("slot.weapon.mainhand"))
+        assertTrue(bedrock, bedrock.contains("diamond_sword"))
+    }
+
+    @Test
+    fun testMixedModeUsesRealSelectorVariableForRandom() {
+        val reminders = mutableListOf<String>()
+        val (_, bedrockOut) = SelectorConverter.convertForMixedMode(
+            "@a[sort=random,r=10]", context, reminders
+        )
+        assertTrue("应使用 @r 作为随机选择器：$bedrockOut", bedrockOut.startsWith("@r"))
+        assertTrue(bedrockOut, bedrockOut.contains("c=9999"))
+        assertTrue(bedrockOut, bedrockOut.contains("r=10"))
+
+        val (javaOut, _) = SelectorConverter.convertForMixedMode(
+            "@r[c=5,distance=5]", context, mutableListOf()
+        )
+        assertTrue(javaOut, javaOut.contains("limit=5"))
+        assertFalse("c=5 在真实 @r 下不应补 sort=nearest：$javaOut", javaOut.contains("sort=nearest"))
+    }
 }
