@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -288,7 +289,6 @@ fun MNCodeDialog(
                                 } else {
                                     onUseJavaFontStyle(true)
                                 }
-                                onDismiss()
                             },
                             modifier = Modifier.size(28.dp)
                         ) {
@@ -373,7 +373,6 @@ fun MNCodeDialog(
                                 } else {
                                     onUseJavaFontStyle(true)
                                 }
-                                onDismiss()
                             },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -387,7 +386,6 @@ fun MNCodeDialog(
                                 } else {
                                     onUseJavaFontStyle(false)
                                 }
-                                onDismiss()
                             },
                             modifier = Modifier.weight(1f),
                             contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp)
@@ -1593,10 +1591,10 @@ fun HistoryDialog(
                             .padding(horizontal = 8.dp),
                         verticalArrangement = Arrangement.spacedBy(4.dp)
                     ) {
-                        items(
+                        itemsIndexed(
                             items = displayedList,
-                            key = { it.timestamp.toString() + it.selector + it.message.hashCode() }
-                        ) { history ->
+                            key = { index, item -> "${item.timestamp}-$index-${item.selector}-${item.message.hashCode()}" }
+                        ) { _, history ->
                             HistoryItem(
                                 history = history,
                                 onLoad = { onLoadHistory(history) },
@@ -1716,10 +1714,10 @@ fun HistoryDialog(
                             modifier = Modifier.heightIn(max = 400.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            items(
+                            itemsIndexed(
                                 items = displayedList,
-                                key = { it.timestamp.toString() + it.selector + it.message.hashCode() }
-                            ) { history ->
+                                key = { index, item -> "${item.timestamp}-$index-${item.selector}-${item.message.hashCode()}" }
+                            ) { _, history ->
                                 HistoryItem(
                                     history = history,
                                     onLoad = { onLoadHistory(history) },
@@ -2332,11 +2330,8 @@ fun FilenameInputDialog(
                         }
                         Button(
                             onClick = {
-                                val finalFilename = if (filename.isBlank()) {
-                                    "TellrawCommand.txt"
-                                } else {
-                                    filename.trim().replace("\"", "").replace("/", "").replace("\\", "")
-                                }
+                                val cleaned = filename.trim().replace("\"", "").replace("/", "").replace("\\", "")
+                                val finalFilename = cleaned.ifBlank { "TellrawCommand.txt" }
                                 onConfirm(finalFilename)
                             },
                             modifier = Modifier.weight(1f),
@@ -2374,11 +2369,8 @@ fun FilenameInputDialog(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val finalFilename = if (filename.isBlank()) {
-                            "TellrawCommand.txt"
-                        } else {
-                            filename.trim().replace("\"", "").replace("/", "").replace("\\", "")
-                        }
+                        val cleaned = filename.trim().replace("\"", "").replace("/", "").replace("\\", "")
+                        val finalFilename = cleaned.ifBlank { "TellrawCommand.txt" }
                         onConfirm(finalFilename)
                     }
                 ) {

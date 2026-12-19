@@ -82,4 +82,16 @@ class ContentAsRewriterTest {
         assertTrue(rewritten, rewritten.contains("scores={hp=10}"))
         assertFalse(rewritten, rewritten.contains("l=!5"))
     }
+
+    @Test
+    fun selectorWithSeparatorIsNotRewritten() {
+        val comp = TextComponent(
+            ComponentType.SELECTOR, "@a[scores={l=!5},tag=6]",
+            mutableListOf(TextComponentHelper.SubComponent(TextComponentHelper.SubComponentType.SEPARATOR, ", "))
+        )
+        val msg = TextComponentHelper.componentsToText(listOf(comp))
+        val r = ContentAsRewriter.rewrite("@s", msg, "")
+        assertFalse(r.applied)
+        assertEquals("@s", r.targetSelector)
+    }
 }

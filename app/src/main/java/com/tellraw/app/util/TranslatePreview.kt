@@ -26,6 +26,7 @@ object TranslatePreview {
     )
 
     private val BEDROCK_SLOT = Regex("%%([0-9]+|s)")
+    private val JAVA_SLOT = Regex("(?<!%)%(?:\\d+\\$)?s")
 
     fun render(key: String, args: List<String>): String {
         // 自定义键也可能是格式化字符串，例如 "%s 和 %s" 或基岩版 "%%2『传送主城』"。
@@ -33,10 +34,10 @@ object TranslatePreview {
         if (template == null) {
             return if (args.isEmpty()) key else "$key(" + args.joinToString(", ") + ")"
         }
-        return if (BEDROCK_SLOT.containsMatchIn(template)) {
-            formatBedrock(template, args)
-        } else {
-            format(template, args)
+        return when {
+            JAVA_SLOT.containsMatchIn(template) -> format(template, args)
+            BEDROCK_SLOT.containsMatchIn(template) -> formatBedrock(template, args)
+            else -> format(template, args)
         }
     }
 

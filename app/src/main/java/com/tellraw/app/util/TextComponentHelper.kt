@@ -530,6 +530,7 @@ object TextComponentHelper {
         var pos = 0
         for (i in components.indices) {
             val c = components[i]
+            if (c.type == ComponentType.TRANSLATE && c.content == SIMPLE_TRANSLATE_KEY) continue
             val len = c.content.length + c.subComponents.sumOf { it.content.length }
             if (insertPosition in pos..(pos + len)) {
                 val offset = insertPosition - pos
@@ -579,6 +580,9 @@ object TextComponentHelper {
         if (position < 0) return null
         var pos = 0
         for ((index, component) in components.withIndex()) {
+            if (component.type == ComponentType.TRANSLATE &&
+                component.content == SIMPLE_TRANSLATE_KEY
+            ) continue
             val len = component.content.length + component.subComponents.sumOf { it.content.length }
             if (component.type == ComponentType.TRANSLATE && position in pos..(pos + len)) {
                 return index
@@ -1025,20 +1029,22 @@ object TextComponentHelper {
     private val JAVA_COLOR_NAME_TO_CODE: Map<String, Char> =
         JAVA_COLORS.entries.associate { (code, name) -> name to code[0] }
 
-    /** 取某个 Simpler token 里保存的参数表 JSON。 */
+    /** 取某个 Simpler token 里保存的参数表 JSON；position 使用可见文本坐标（token 本身长度为 0）。 */
     fun simpleBlockJsonAt(text: String, position: Int): String? {
         val components = parseTextComponents(text)
         var pos = 0
         for (component in components) {
-            val len = component.content.length +
-                component.subComponents.sumOf { it.content.length }
-            val inRange = position == pos || position in pos until (pos + len)
-            if (inRange && component.type == ComponentType.TRANSLATE &&
+            if (component.type == ComponentType.TRANSLATE &&
                 component.content == SIMPLE_TRANSLATE_KEY
             ) {
-                return component.subComponents
-                    .firstOrNull { it.type == SubComponentType.WITH_JSON }?.content
+                if (position == pos) {
+                    return component.subComponents
+                        .firstOrNull { it.type == SubComponentType.WITH_JSON }?.content
+                }
+                continue
             }
+            val len = component.content.length +
+                component.subComponents.sumOf { it.content.length }
             pos += len
         }
         return null
@@ -1070,6 +1076,13 @@ object TextComponentHelper {
         var pos = 0
         var translateOrdinal = 0
         for (component in components) {
+            if (component.type == ComponentType.TRANSLATE &&
+                component.content == SIMPLE_TRANSLATE_KEY
+            ) {
+                // Simpler token 不占可见长度，也不影响普通 TranslateN 的序号
+                out.add(ComponentToken(component.type, 0, pos, pos, component.content))
+                continue
+            }
             val len = component.content.length +
                 component.subComponents.sumOf { it.content.length }
             if (component.type == ComponentType.TRANSLATE) {
@@ -1179,6 +1192,9 @@ object TextComponentHelper {
         
         for (i in components.indices) {
             val component = components[i]
+            if (component.type == ComponentType.TRANSLATE &&
+                component.content == SIMPLE_TRANSLATE_KEY
+            ) continue
             val componentTextLength = component.content.length + 
                                        component.subComponents.sumOf { it.content.length }
             
@@ -1194,7 +1210,10 @@ object TextComponentHelper {
         // 如果光标在所有组件之后，检查是否可以与最后一个组件合并
         if (targetComponentIndex == -1) {
             val lastComponent = components.lastOrNull()
-            if (lastComponent != null && lastComponent.type == currentComponent && lastComponent.subComponents.isEmpty()) {
+            if (lastComponent != null && lastComponent.type == currentComponent &&
+                lastComponent.subComponents.isEmpty() &&
+                !(lastComponent.type == ComponentType.TRANSLATE && lastComponent.content == SIMPLE_TRANSLATE_KEY)
+            ) {
                 // 与最后一个组件合并
                 val mergedContent = lastComponent.content + textToInsert
                 val mergedComponent = TextComponent(
@@ -1536,7 +1555,16 @@ object TextComponentHelper {
     private fun hasConditionalWithArg(value: Any?): Boolean {
         val map = value as? Map<*, *> ?: return false
         val selector = map["selector"]
-        return (selector is String && '[' in selector) || map.containsKey("score")
+        if (selector is String) {
+            val t = selector.trim()
+            if ('[' in t) return true
+            val base = t.substringBefore('[')
+            return base !in setOf("@s", "@a", "@p", "@r")
+        }
+        val score = map["score"] as? Map<*, *> ?: return false
+        val name = (score["name"] as? String)?.trim()
+        // name="*" 的 score 在基岩里始终占参数位，不会像 selector 那样被服务端删除
+        return name != "*"
     }
 
     /**
@@ -1618,7 +1646,7 @@ object TextComponentHelper {
                     val withSubComponent = withSubComponent(mainComponent, warnings)
                     if (withSubComponent != null) {
                         val jsonMode = withSubComponent.type == SubComponentType.WITH_JSON
-                        if (withSubComponent.content.contains("rawtext")) {
+                        if (isConditionalRawtextWith(withSubComponent)) {
                             warnings?.add("基岩 conditional with.rawtext 不能直接等价转 Java；请改用 execute/多条 tellraw 或保留基岩版")
                         }
                         val items = parseWithItems(withSubComponent.content, jsonMode)
@@ -1785,7 +1813,7 @@ object TextComponentHelper {
                             val withSubComponent = withSubComponent(sub, warnings)
                             if (withSubComponent != null) {
                                 val jsonMode = withSubComponent.type == SubComponentType.WITH_JSON
-                        if (withSubComponent.content.contains("rawtext")) {
+                        if (isConditionalRawtextWith(withSubComponent)) {
                             warnings?.add("基岩 conditional with.rawtext 不能直接等价转 Java；请改用 execute/多条 tellraw 或保留基岩版")
                         }
                                 val items = parseWithItems(withSubComponent.content, jsonMode)
@@ -2910,6 +2938,20 @@ object TextComponentHelper {
             return emptyList()
         }
         return parseTranslateWithContent(content).map { WithItem(raw = it) }
+    }
+
+    private fun isConditionalRawtextWith(sub: SubComponent): Boolean {
+        if (sub.type != SubComponentType.WITH_JSON) return false
+        val el = runCatching { JsonParser.parseString(sub.content) }.getOrNull() ?: return false
+        fun scan(e: JsonElement): Boolean = when {
+            e.isJsonObject -> {
+                val o = e.asJsonObject
+                o.has("rawtext") || o.entrySet().any { scan(it.value) }
+            }
+            e.isJsonArray -> e.asJsonArray.any { scan(it) }
+            else -> false
+        }
+        return scan(el)
     }
 
     /** 取 translate 的 with 子组件：优先 with_json；两者同时存在时按 JSON 并提醒。 */
