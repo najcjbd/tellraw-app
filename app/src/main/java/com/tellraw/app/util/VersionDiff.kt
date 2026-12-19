@@ -63,10 +63,37 @@ object VersionDiff {
         }
     }
 
-    /** 输入里"1.21.5+ 的装备谓词"标记：`{equipment:…}` / `equipment.head` / `"equipment"`。 */
-    private val EQUIPMENT_MARKER = Regex("\\bequipment\\s*[:.{\"']")
+    /** 输入里"1.21.5+ 的装备谓词"标记：`{equipment:…}` / `equipment.head` / `"equipment"`（引号键由扫描器处理）。 */
+    private val EQUIPMENT_MARKER = Regex("\\bequipment\\s*[:.{]")
 
-    fun hasEquipmentMarker(text: String): Boolean = EQUIPMENT_MARKER.containsMatchIn(text)
+    fun hasEquipmentMarker(text: String): Boolean {
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'') {
+                val quote = c
+                val st = i + 1
+                var j = st
+                while (j < text.length) {
+                    if (text[j] == '\\' && j + 1 < text.length) { j += 2; continue }
+                    if (text[j] == quote) break
+                    j++
+                }
+                if (j >= text.length) return false
+                var k = j + 1
+                while (k < text.length && text[k].isWhitespace()) k++
+                if (text.substring(st, j).trim() == "equipment" && k < text.length && text[k] == ':') {
+                    return true
+                }
+                i = j + 1
+                continue
+            }
+            val m = EQUIPMENT_MARKER.find(text, i)
+            if (m != null && m.range.first == i) return true
+            i++
+        }
+        return false
+    }
 
     /**
      * FOLLOW_INPUT（或未指定）时，按输入里的"版本特有"标记推断出一个**具体**策略：

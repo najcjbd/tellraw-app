@@ -79,4 +79,12 @@ class TargetVersionPlannerTest {
         // 目标最新版不门控
         assertNull(TargetVersionPlanner.unsupportedExecuteToken("execute if items entity @s armor.head *", null))
     }
+
+    @Test fun quotedNbtTextDoesNotCountAsExecuteCondition() {
+        assertNull(
+            TargetVersionPlanner.unsupportedExecuteToken(
+                """execute if entity @s[nbt={display:{Name:'"if items"'}}]""", v("1.20.4")
+            )
+        )
+    }
 }

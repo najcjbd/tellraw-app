@@ -46,13 +46,57 @@ object TargetVersionPlanner {
             "slots" to FeatureGate.Feature.EXECUTE_SLOTS,
             "function" to FeatureGate.Feature.EXECUTE_IF_FUNCTION
         )
+        val tokens = topLevelTokens(prefix)
+        val used = mutableSetOf<String>()
+        for (i in 0 until tokens.size - 1) {
+            if (tokens[i].equals("if", ignoreCase = true) || tokens[i].equals("unless", ignoreCase = true)) {
+                used.add(tokens[i + 1].lowercase())
+            }
+        }
         for ((token, feature) in checks) {
-            if (Regex("\\b(if|unless)\\s+$token\\b").containsMatchIn(prefix) &&
-                !FeatureGate.isAvailable(feature, target)
-            ) {
+            if (token in used && !FeatureGate.isAvailable(feature, target)) {
                 return token
             }
         }
         return null
+    }
+
+    private fun topLevelTokens(text: String): List<String> {
+        val out = mutableListOf<String>()
+        val cur = StringBuilder()
+        var bracket = 0
+        var brace = 0
+        var quote: Char? = null
+        var i = 0
+        fun flush() {
+            if (cur.isNotEmpty()) {
+                out.add(cur.toString())
+                cur.setLength(0)
+            }
+        }
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                cur.append(c)
+                if (c == '\\' && i + 1 < text.length) {
+                    cur.append(text[i + 1])
+                    i += 2
+                    continue
+                }
+                if (c == quote) quote = null
+                i++
+                continue
+            }
+            when (c) {
+                '"', '\'' -> { quote = c; cur.append(c) }
+                '[', '{' -> { if (c == '[') bracket++ else brace++; cur.append(c) }
+                ']', '}' -> { if (c == ']' && bracket > 0) bracket--; if (c == '}' && brace > 0) brace--; cur.append(c) }
+                ' ', '\t', '\n', '\r' -> if (bracket == 0 && brace == 0) flush() else cur.append(c)
+                else -> cur.append(c)
+            }
+            i++
+        }
+        flush()
+        return out
     }
 }

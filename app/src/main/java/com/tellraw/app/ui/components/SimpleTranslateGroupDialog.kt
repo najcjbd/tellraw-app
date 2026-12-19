@@ -484,11 +484,40 @@ internal fun restoreRowsFromJava(
         )
     }
 
-    return RestoreResult(
-        rows = lines.mapIndexed { i, line ->
-            Row(id = "r$i", params = line.params, content = line.content)
-        }
-    )
+    val normalRows = lines.mapIndexed { i, line ->
+        Row(id = "r$i", params = line.params, content = line.content)
+    }
+    return RestoreResult(rows = stripCommonSurrounding(normalRows))
+}
+
+/**
+ * 生成器每行输出的都是完整消息（含 token 前后文本），且末尾会有一条回退行（内容=去掉 token 的默认消息）。
+ * 若所有行共享前后缀且末尾回退行去壳后为空，则剥离公共前后缀并去掉这条回退行；否则原样返回。
+ */
+private fun stripCommonSurrounding(rows: List<Row>): List<Row> {
+    if (rows.size < 2) return rows
+    val lists = rows.map { it.content }
+    val minSize = lists.minOf { it.size }
+    if (minSize < 2) return rows
+    var prefix = 0
+    while (prefix < minSize) {
+        val ref = lists[0][prefix]
+        if (lists.all { it.size > prefix && it[prefix] == ref }) prefix++ else break
+    }
+    var suffix = 0
+    while (true) {
+        val next = suffix + 1
+        if (lists.any { it.size - next < prefix }) break
+        val ref = lists[0].takeLast(next)
+        if (lists.all { it.takeLast(next) == ref }) suffix = next else break
+    }
+    if (prefix == 0 && suffix == 0) return rows
+    val trimmed = lists.map { it.subList(prefix, it.size - suffix).toMutableList() }
+    // 只有末尾回退行被剥空时才认为这些前后缀是外围消息文本，避免误删行内容自身的公共前后缀
+    if (trimmed.last().isNotEmpty() || trimmed.all { it.isEmpty() }) return rows
+    var out = rows.mapIndexed { i, row -> row.copy(content = trimmed[i]) }
+    while (out.size > 1 && out.last().content.isEmpty()) out = out.dropLast(1)
+    return out.mapIndexed { i, row -> row.copy(id = "r$i") }
 }
 
 /** 把 Java 根组件 + extra 拆成平铺的 with 项；否则第一匹配还原会丢掉 extra 里的兄弟组件。 */
@@ -673,7 +702,10 @@ internal fun restoreRowsFromBedrock(text: String): RestoreResult {
             if (drafts.isEmpty()) null else Row(params = cr.params, content = drafts)
         }
         if (restored.isNotEmpty()) {
-            return RestoreResult(rows = restored.mapIndexed { i, row -> row.copy(id = "r$i") })
+            val normalized = stripCommonSurrounding(
+                restored.mapIndexed { i, row -> row.copy(id = "r$i") }
+            )
+            return RestoreResult(rows = normalized)
         }
     }
 

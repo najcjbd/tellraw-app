@@ -526,6 +526,15 @@ object SimpleTranslatePlanner {
         return "$combined run tellraw @s $json"
     }
 
+    private fun javaExclusionUnsupported(params: String): Boolean {
+        if (params.contains("quantity=0")) return true
+        return splitTopLevel(params, ',').any { part ->
+            val eq = indexOfTopLevel(part, '=')
+            eq > 0 && part.substring(0, eq).trim() == "scores" &&
+                part.substring(eq + 1).contains("=!")
+        }
+    }
+
     private fun exclusionsForJava(
         earlier: List<String>,
         context: Context?,
@@ -533,7 +542,7 @@ object SimpleTranslatePlanner {
         target: VersionSpec?,
         warnings: MutableList<String>
     ): String = earlier.mapNotNull { params ->
-        if (params.contains("=!") || params.contains("quantity=0")) {
+        if (javaExclusionUnsupported(params)) {
             warnings.add("Java 选择器无法精确表达反选参数「$params」，该排除条件已省略（后面行可能重复显示）")
             return@mapNotNull null
         }
@@ -1086,9 +1095,18 @@ object SimpleTranslatePlanner {
             val negA = sa.startsWith("!")
             val negB = sb.startsWith("!")
             if (negA == negB) return false
-            val va = (if (negA) sa.drop(1) else sa).trim()
-            val vb = (if (negB) sb.drop(1) else sb).trim()
-            return va == vb && va.toLongOrNull() != null
+            val negSpec = (if (negA) sa.drop(1) else sb.drop(1)).trim()
+            val posSpec = (if (negA) sb else sa).trim()
+            val neg = parseScoreInterval(negSpec) ?: return false
+            val pos = parseScoreInterval(posSpec) ?: return false
+            val nLo: Long? = neg.first
+            val nHi: Long? = neg.second
+            val pLo: Long? = pos.first
+            val pHi: Long? = pos.second
+            // 正条件区间完全落在被排除区间内 => 二者互斥
+            val lowerOk = nLo == null || (pLo != null && pLo >= nLo)
+            val upperOk = nHi == null || (pHi != null && pHi <= nHi)
+            return lowerOk && upperOk
         }
         val ia = parseScoreInterval(sa) ?: return false
         val ib = parseScoreInterval(sb) ?: return false
@@ -1096,8 +1114,8 @@ object SimpleTranslatePlanner {
         val aHi: Long? = ia.second
         val bLo: Long? = ib.first
         val bHi: Long? = ib.second
-        val aBelow = aHi != null && (bLo == null || bLo > aHi)
-        val bBelow = bHi != null && (aLo == null || aLo > bHi)
+        val aBelow = aHi != null && bLo != null && bLo > aHi
+        val bBelow = bHi != null && aLo != null && aLo > bHi
         return aBelow || bBelow
     }
 
