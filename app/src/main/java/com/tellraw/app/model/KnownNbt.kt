@@ -114,17 +114,26 @@ object KnownNbt {
      * 无法解析时返回 null（调用方应提示用户先修正文本）。
      */
     fun merge(nbtText: String, quick: Map<String, String>, entityId: String? = null): String? {
-        val base = SnbtLite.parseCompoundBody(nbtText)?.toMutableMap() ?: return null
+        val trimmed = nbtText.trim()
+        if (SnbtLite.parseCompoundBody(trimmed) == null) return null
+        val specs = specsFor(entityId)
+        val knownKeys = specs.map { it.key }.toSet()
+        val body = if (trimmed.startsWith("{") && trimmed.endsWith("}")) trimmed.substring(1, trimmed.length - 1) else trimmed
+        // 未在快捷表里的键按原始文本片段保留，避免 SNBT 重新序列化丢掉 1.0f / 1b 等类型后缀
+        val unknownParts = if (body.isBlank()) emptyList() else {
+            com.tellraw.app.util.ExecCondSupport.splitTopLevel(body, ',').filterNot { part ->
+                val key = part.substringBefore(':').substringBefore('=').trim().removeSurrounding("\"")
+                key in knownKeys
+            }
+        }
         val knownParts = mutableListOf<String>()
-        for (spec in specsFor(entityId)) {
-            base.remove(spec.key)
+        for (spec in specs) {
             val v = quick[spec.key].orEmpty()
             if (v.isNotBlank()) {
                 nbtTextOf(spec, v)?.let { knownParts.add("${spec.key}:$it") }
             }
         }
-        val unknown = SnbtLite.serializeCompound(base)
-        return listOf(unknown, knownParts.joinToString(","))
+        return (unknownParts + knownParts)
             .filter { it.isNotBlank() }
             .joinToString(",")
     }

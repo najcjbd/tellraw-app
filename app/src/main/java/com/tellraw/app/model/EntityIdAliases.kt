@@ -82,10 +82,11 @@ object EntityIdAliases {
     /** 该 ID 属于哪个对照组（没有则 null）。 */
     fun groupOf(id: String): Alias? = ID_TO_GROUP[n(id)]
 
-    /** 统一到 Java 侧的代表 ID（用于显示名/族/求值匹配）。 */
+    /** 统一到 Java 侧的代表 ID（用于显示名/族/求值匹配）；已经是 Java 写法时保留原 ID，避免同组变体互相等价。 */
     fun canonical(id: String): String {
         val t = n(id)
         val g = ID_TO_GROUP[t] ?: return t
+        if (t in g.java) return t
         return g.java.first()
     }
 

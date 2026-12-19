@@ -15,6 +15,13 @@ class EntityIdAliasesTest {
     }
 
     @Test
+    fun javaVariantsInSameGroupDoNotCollapseToFirst() {
+        assertEquals("minecraft:oak_boat", EntityIdAliases.canonical("minecraft:oak_boat"))
+        assertEquals("minecraft:spruce_boat", EntityIdAliases.canonical("minecraft:spruce_boat"))
+        assertEquals("minecraft:spruce_chest_boat", EntityIdAliases.canonical("spruce_chest_boat"))
+    }
+
+    @Test
     fun conversionForTargetEdition() {
         assertEquals("minecraft:zombified_piglin", EntityIdAliases.toJava("minecraft:zombie_pigman"))
         assertEquals("minecraft:zombie_pigman", EntityIdAliases.toBedrock("minecraft:zombified_piglin"))

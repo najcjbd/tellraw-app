@@ -170,14 +170,12 @@ object CommandInputParser {
     /** 第一个顶层空白（尊重 {} [] "" ''）；找不到返回 -1。 */
     private fun firstTopLevelSpace(s: String): Int {
         var depthBrace = 0; var depthBracket = 0; var quote: Char? = null
-        for (i in s.indices) {
+        var i = 0
+        while (i < s.length) {
             val c = s[i]
             if (quote != null) {
-                if (c == '\\') continue
-                if (c == quote) quote = null
-                continue
-            }
-            when (c) {
+                if (c == '\\') i++ else if (c == quote) quote = null
+            } else when (c) {
                 '"', '\'' -> quote = c
                 '{' -> depthBrace++
                 '}' -> depthBrace--
@@ -185,6 +183,7 @@ object CommandInputParser {
                 ']' -> depthBracket--
                 ' ', '\t' -> if (depthBrace == 0 && depthBracket == 0) return i
             }
+            i++
         }
         return -1
     }
@@ -351,8 +350,13 @@ object CommandInputParser {
         }
         // extra 子组件继承父组件样式（父样式 + 子组件自己的样式）
         obj.get("extra")?.takeIf { it.isJsonArray }?.let { ex ->
-            for (e in ex.asJsonArray) if (e.isJsonObject) {
-                out.addAll(decodeComponent(e.asJsonObject, warnings, effectiveStyle))
+            for (e in ex.asJsonArray) {
+                when {
+                    e.isJsonObject -> out.addAll(decodeComponent(e.asJsonObject, warnings, effectiveStyle))
+                    e.isJsonPrimitive -> out.add(
+                        TextComponent(ComponentType.TEXT, e.asString, style = effectiveStyle)
+                    )
+                }
             }
         }
         return out

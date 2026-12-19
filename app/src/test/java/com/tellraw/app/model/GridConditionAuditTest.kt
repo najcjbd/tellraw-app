@@ -230,4 +230,13 @@ class GridConditionAuditTest {
         assertFalse("负数槽位不应该平移成有效槽位", negative.ok)
     }
 
+
+    @Test
+    fun unmodeledItemTagAndMalformedNbtStayNeutralUnderUnless() {
+        assertTrue(eval("unless items entity @s weapon.mainhand #minecraft:swords").ok)
+        assertTrue(eval("unless entity @s[nbt={Health:}]").ok)
+        val sel = SelectorEvaluator.evaluate("@a[nbt={Health:}]", listOf(steve))
+        assertTrue(sel.neutral)
+        assertEquals(listOf("p1"), sel.matched.map { it.uid })
+    }
 }

@@ -154,7 +154,13 @@ object GridConditionEvaluator {
                         if (tgt != "@s" && tgt != "@p" && tgt != "@n") {
                             notes.add("if/unless data 的目标是 $tgt，网格按候选实体近似判断")
                         }
-                        ok = SelectorEvaluator.matchesNbt(entity, nbt, notes)
+                        if (SnbtLite.parseCompound(nbt) == null) {
+                            notes.add("nbt 结构无法解析，已忽略该条件：$nbt")
+                            ok = true
+                            neutral = true
+                        } else {
+                            ok = SelectorEvaluator.matchesNbt(entity, nbt, notes)
+                        }
                         consumed = 5
                     }
                     }
@@ -519,7 +525,7 @@ object GridConditionEvaluator {
                 notes.add("items 谓词不支持在物品 ID 前取反（Java 用 *[!测试项]）；该条件未参与筛选")
                 return CondEval(true, 6, neutral = true)
             }
-            val ok = if (target == "@s" || target.startsWith("@s")) {
+            val (ok, neutral) = if (target == "@s" || target.startsWith("@s")) {
                 if (target != "@s") {
                     notes.add("items 源 $target 的方括号条件未参与求值，网格按当前候选实体的物品近似")
                 }
@@ -528,7 +534,7 @@ object GridConditionEvaluator {
                 notes.add("items 条件的目标不是 @s（$target），网格按候选实体近似")
                 matchesItemPredicate(entity.items, slots, predicate, notes)
             }
-            return CondEval(ok, 6)
+            return CondEval(ok, 6, neutral = neutral)
         }
         if (source == "block") {
             val pos = readPos(tokens, i + 3, origin, notes, yaw, pitch, anchorEyes) ?: return null
@@ -543,7 +549,8 @@ object GridConditionEvaluator {
                 notes.add("方块表里没有 ${posKey(pos)} 的容器数据，items 条件未参与筛选")
                 return CondEval(true, 8, neutral = true)
             }
-            return CondEval(matchesItemPredicate(blockItems(block), slots, predicate, notes), 8)
+            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes)
+            return CondEval(ok, 8, neutral = neutral)
         }
         return null
     }
@@ -667,10 +674,10 @@ object GridConditionEvaluator {
         slots: String,
         predicate: String,
         notes: MutableList<String>
-    ): Boolean {
+    ): Pair<Boolean, Boolean> {
         val candidates = items.filterKeys { slotMatches(slots, it) }.values
         val p = predicate.trim()
-        if (p.isEmpty()) return candidates.any { true }
+        if (p.isEmpty()) return candidates.any { true } to false
 
         val bracketIndex = p.indexOf('[')
         val idPart = (if (bracketIndex >= 0) p.substring(0, bracketIndex) else p).trim()
@@ -680,13 +687,13 @@ object GridConditionEvaluator {
 
         if (idPart.startsWith("#")) {
             notes.add("物品标签谓词 $idPart 未建模，已按未参与筛选处理")
-            return true
+            return true to true
         }
         if (idPart.startsWith("!")) {
             // Java 原版实测：item_predicate 的 ID 前不能写 !（! 只能加在 [] 内的测试项前），
             // 盲拆成“存在任意非该 ID 物品”会得到原版根本不会执行的结果。
             notes.add("items 谓词不支持在物品 ID 前取反（Java 用 *[!测试项]）；该条件未参与筛选")
-            return true
+            return true to true
         }
         val idRaw = idPart
         val wantId = if (idRaw == "*" || idRaw.isEmpty()) null else normBlock(idRaw)
@@ -737,7 +744,7 @@ object GridConditionEvaluator {
                 parsedGroups.all { orGroup ->
                     orGroup.isEmpty() || orGroup.any { term -> matchesTerm(item, term) }
                 }
-        }
+        } to false
     }
 
     private data class ItemTerm(

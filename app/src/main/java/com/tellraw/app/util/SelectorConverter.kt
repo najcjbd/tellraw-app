@@ -2821,11 +2821,11 @@ object SelectorConverter {
             reminders.add(getStringSafely(context, R.string.hasitem_air_cannot_express))
             return ""
         }
-        if (quantity == "0" || quantity == "0..") {
+        if (quantity == "0" || quantity == "0..0" || quantity == "0..") {
             reminders.add(
                 getStringSafely(
                     context,
-                    if (quantity == "0") R.string.hasitem_quantity_zero_cannot_express
+                    if (quantity == "0" || quantity == "0..0") R.string.hasitem_quantity_zero_cannot_express
                     else R.string.hasitem_quantity_open_range_removed
                 )
             )
@@ -3638,6 +3638,7 @@ object SelectorConverter {
                         // 完成一个槽位的解析
                         if (currentKey.isNotEmpty() && currentValue.isNotEmpty()) {
                             val location = when (currentKey.trim()) {
+                                "mainhand" -> "slot.weapon.mainhand"
                                 "head" -> "slot.armor.head"
                                 "chest" -> "slot.armor.chest"
                                 "legs" -> "slot.armor.legs"
@@ -4062,7 +4063,7 @@ object SelectorConverter {
         val realEntityKind = SelectorEntityKind.analyze(selector)
         val tempBedrockParamsPart = bedrockParams.joinToString(",")
         val (javaConvertedBedrock, _, javaReminders) = filterSelectorParameters(
-            "a[$tempBedrockParamsPart]",
+            "$selectorVar[$tempBedrockParamsPart]",
             SelectorType.JAVA,
             context,
             nbtSyntax,
@@ -4070,6 +4071,7 @@ object SelectorConverter {
             realEntityKind
         )
         reminders.addAll(javaReminders)
+        val javaVar = javaConvertedBedrock.substringBefore('[')
         // 提取转换后的参数
         if ('[' in javaConvertedBedrock && ']' in javaConvertedBedrock) {
             val convertedParams = javaConvertedBedrock.substringAfter('[').substringBeforeLast(']')
@@ -4082,9 +4084,9 @@ object SelectorConverter {
         javaConvertedParams.addAll(commonParams)
         
         val javaOutput = if (javaConvertedParams.isNotEmpty()) {
-            "$selectorVar[${javaConvertedParams.joinToString(",")}]"
+            "$javaVar[${javaConvertedParams.joinToString(",")}]"
         } else {
-            selectorVar
+            javaVar
         }
 
         // 合并Java版输出中的重复参数
@@ -4108,7 +4110,7 @@ object SelectorConverter {
         // 转换Java版参数到基岩版
         val tempJavaParamsPart = javaParams.joinToString(",")
         val (bedrockConvertedJava, _, bedrockReminders) = filterSelectorParameters(
-            "a[$tempJavaParamsPart]",
+            "$selectorVar[$tempJavaParamsPart]",
             SelectorType.BEDROCK,
             context,
             nbtSyntax,
@@ -4116,6 +4118,7 @@ object SelectorConverter {
             realEntityKind
         )
         reminders.addAll(bedrockReminders)
+        val bedrockVar = bedrockConvertedJava.substringBefore('[')
         // 提取转换后的参数
         if ('[' in bedrockConvertedJava && ']' in bedrockConvertedJava) {
             val convertedParams = bedrockConvertedJava.substringAfter('[').substringBeforeLast(']')
@@ -4128,9 +4131,9 @@ object SelectorConverter {
         bedrockConvertedParams.addAll(commonParams)
         
         val bedrockOutput = if (bedrockConvertedParams.isNotEmpty()) {
-            "$selectorVar[${bedrockConvertedParams.joinToString(",")}]"
+            "$bedrockVar[${bedrockConvertedParams.joinToString(",")}]"
         } else {
-            selectorVar
+            bedrockVar
         }
 
         // 合并基岩版输出中的重复参数

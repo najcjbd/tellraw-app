@@ -75,6 +75,31 @@ object TranslatePreview {
     }
 
     private fun format(template: String, args: List<String>): String {
+        // Java 实测：只要引用了缺失的槽位（或非法槽位 0），整条模板原样显示
+        var check = 0
+        var seqCheck = 0
+        while (check < template.length) {
+            val c = template[check]
+            if (c != '%') { check++; continue }
+            if (check + 1 < template.length && template[check + 1] == '%') {
+                check += 2; continue
+            }
+            var j = check + 1
+            val num = StringBuilder()
+            while (j < template.length && template[j].isDigit()) { num.append(template[j]); j++ }
+            if (j < template.length && template[j] == '$') j++
+            if (j < template.length && template[j] == 's') {
+                val idx = if (num.isNotEmpty()) {
+                    val n = num.toString().toIntOrNull() ?: return template
+                    if (n <= 0) return template
+                    n - 1
+                } else seqCheck++
+                if (idx !in args.indices) return template
+                check = j + 1
+                continue
+            }
+            check++
+        }
         val sb = StringBuilder()
         var i = 0
         var seq = 0
@@ -93,7 +118,6 @@ object TranslatePreview {
             if (j < template.length && template[j] == 's') {
                 val idx = if (num.isNotEmpty()) (num.toString().toIntOrNull() ?: 1) - 1 else seq++
                 if (idx in args.indices) sb.append(args[idx])
-                else sb.append(template.substring(i, j + 1)) // 缺参数时保留占位符，提示用户
                 i = j + 1
                 continue
             }

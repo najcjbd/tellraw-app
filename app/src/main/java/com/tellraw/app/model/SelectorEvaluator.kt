@@ -297,6 +297,9 @@ object SelectorEvaluator {
                         if (!javaOk) {
                             notes.add("nbt= 仅 Java 版支持；目标版本不是 Java，**没有按它筛选**")
                             neutral = true
+                        } else if (SnbtLite.parseCompound(value) == null) {
+                            notes.add("nbt 结构无法解析，已忽略该条件：$value")
+                            neutral = true
                         } else if (!matchNbt(e, value, notes)) {
                             return@filter false
                         }
@@ -310,6 +313,9 @@ object SelectorEvaluator {
                         if (!ok) {
                             notes.add("has_property 仅基岩版 ≥1.20.70 支持，**没有按它筛选**")
                             neutral = true
+                        } else if (SnbtLite.parseCompound(value) == null) {
+                            notes.add("has_property 结构无法解析，已忽略：$value")
+                            neutral = true
                         } else if (!matchHasProperty(e, value, notes)) return@filter false
                     }
                     "haspermission" -> {
@@ -320,6 +326,9 @@ object SelectorEvaluator {
                         }
                         if (!ok) {
                             notes.add("haspermission 仅基岩版 ≥1.19.80 支持，**没有按它筛选**")
+                            neutral = true
+                        } else if (SnbtLite.parseCompound(value) == null) {
+                            notes.add("haspermission 结构无法解析，已忽略：$value")
                             neutral = true
                         } else if (!matchPermission(e, value, notes)) return@filter false
                     }
@@ -336,6 +345,9 @@ object SelectorEvaluator {
                         else edition == "java"
                         if (!javaOk) {
                             notes.add("advancements 仅 Java 版支持，**没有按它筛选**")
+                            neutral = true
+                        } else if (SnbtLite.parseCompound(value) == null) {
+                            notes.add("advancements 结构无法解析，已忽略：$value")
                             neutral = true
                         } else if (!matchAdvancements(e, value, notes)) return@filter false
                     }

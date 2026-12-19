@@ -43,11 +43,13 @@ object ConditionalRawtextConverter {
             } else ""
             val content = JsonArray()
             for (i in 1 until args.size()) content.add(args[i])
-            // 生成器会在末尾补一个显式空文本防 %%2 缺参泄漏；还原时去掉它
-            if (content.size() > 1) {
-                val last = content.lastOrNull()?.takeIf { it.isJsonObject }
-                    ?.asJsonObject?.get("text")?.takeIf { it.isJsonPrimitive }?.asString
-                if (last == "") content.remove(content.size() - 1)
+            // 生成器会在末尾补显式空文本防 %%2 缺参泄漏（内容本身可能消失时会补两个）；还原时全部去掉
+            while (content.size() > 1) {
+                val lastObj = content.lastOrNull()?.takeIf { it.isJsonObject }?.asJsonObject
+                    ?: break
+                val last = lastObj.get("text")?.takeIf { it.isJsonPrimitive }?.asString
+                if (last != "" || lastObj.keySet().any { it != "text" }) break
+                content.remove(content.size() - 1)
             }
             // 生成器把多内容项包成内层 translate(%%s...)：还原回原始内容项
             if (content.size() == 1) {
@@ -96,6 +98,7 @@ object ConditionalRawtextConverter {
                     warnings?.add("无条件条件行之后的 ${rows.size - index - 1} 行永远不会命中，已跳过")
                     return@toJava out
                 }
+                if (row.params.isNotBlank()) earlier.add(row.params)
                 return@forEachIndexed
             }
             val negation = ExecuteConverter.bedrockSelectorNegation(
@@ -136,39 +139,72 @@ object ConditionalRawtextConverter {
         warnings: MutableList<String>?
     ): String? {
         if (row.key.isBlank() || row.args.isEmpty()) return null
-        if (Regex("%%(?![0-9])").containsMatchIn(row.key)) {
-            warnings?.add("conditional rawtext 的 translate 含非数字 %% 参数，已保留原参数内容，可能有字面文本丢失")
+        val token = Regex("%%(\\d+)")
+        if (!token.containsMatchIn(row.key)) {
+            if ("%%" in row.key) {
+                warnings?.add("conditional rawtext 的 translate 含非数字 %% 参数，已保留原参数内容，可能有字面文本丢失")
+            }
             return row.contentJson
         }
-        val token = Regex("%%(\\d+)")
-        if (!token.containsMatchIn(row.key)) return row.contentJson
 
         val expanded = JsonArray()
+        val literal = StringBuilder()
+        fun flushLiteral() {
+            if (literal.isNotEmpty()) {
+                expanded.add(JsonObject().apply { addProperty("text", literal.toString()) })
+                literal.setLength(0)
+            }
+        }
         fun addComponent(el: JsonElement) {
             val nested = el.takeIf { it.isJsonObject }
                 ?.asJsonObject?.getAsJsonArray("rawtext")
             if (nested != null) nested.forEach { expanded.add(it.deepCopy()) }
             else expanded.add(el.deepCopy())
         }
-        var cursor = 0
-        token.findAll(row.key).forEach { m ->
-            val literal = row.key.substring(cursor, m.range.first)
-            if (literal.isNotEmpty()) {
-                expanded.add(JsonObject().apply { addProperty("text", literal) })
+        var i = 0
+        while (i < row.key.length) {
+            val c = row.key[i]
+            if (c != '%') {
+                literal.append(c)
+                i++
+                continue
             }
-            val index = m.groupValues[1].toIntOrNull()
-            val arg = index?.let { row.args.getOrNull(it - 1) }
-            if (arg == null) {
-                warnings?.add("conditional rawtext 的 %%$index 没有对应参数，已保留原参数内容")
-                return row.contentJson
+            if (i + 1 < row.key.length && row.key[i + 1] == '%') {
+                val j0 = i + 2
+                if (j0 < row.key.length && row.key[j0] == 's') {
+                    warnings?.add("conditional rawtext 的 translate 含非数字 %% 参数，已保留原参数内容，可能有字面文本丢失")
+                    return row.contentJson
+                }
+                var j = j0
+                while (j < row.key.length && row.key[j].isDigit()) j++
+                if (j > j0) {
+                    val digits = row.key.substring(j0, j)
+                    val index = digits.toIntOrNull()
+                    if (index == 0) {
+                        // 基岩 %%0 是字面 %0
+                        literal.append('%').append(digits)
+                        i = j
+                        continue
+                    }
+                    val arg = index?.let { row.args.getOrNull(it - 1) }
+                    if (arg == null) {
+                        warnings?.add("conditional rawtext 的 %%$index 没有对应参数，已保留原参数内容")
+                        return row.contentJson
+                    }
+                    flushLiteral()
+                    addComponent(arg)
+                    i = j
+                    continue
+                }
+                // 字面 %% 转义
+                literal.append('%')
+                i += 2
+                continue
             }
-            addComponent(arg)
-            cursor = m.range.last + 1
+            literal.append('%')
+            i++
         }
-        if (cursor < row.key.length) {
-            val tail = row.key.substring(cursor)
-            if (tail.isNotEmpty()) expanded.add(JsonObject().apply { addProperty("text", tail) })
-        }
+        flushLiteral()
         if (expanded.size() == 0) return row.contentJson
 
         val raw = JsonObject().apply { add("rawtext", expanded) }.toString()

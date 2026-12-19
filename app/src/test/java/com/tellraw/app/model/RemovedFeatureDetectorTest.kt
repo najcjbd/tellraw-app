@@ -28,4 +28,19 @@ class RemovedFeatureDetectorTest {
         assertNull(RemovedFeatureDetector.detect("@a[tag=map_color]"))
         assertNull(RemovedFeatureDetector.detect("@a[tag=HurtByTimestamp]"))
     }
+
+    @Test fun detectsQuotedJsonKeys() {
+        assertEquals(
+            FeatureGate.RemovedFeature.MAP_COLOR,
+            RemovedFeatureDetector.detect("""{"map_color":123}""")!!.feature
+        )
+        assertEquals(
+            FeatureGate.RemovedFeature.HURT_BY_TIMESTAMP,
+            RemovedFeatureDetector.detect("""{"HurtByTimestamp":0}""")!!.feature
+        )
+        assertEquals(
+            FeatureGate.RemovedFeature.SWING_ANIMATION,
+            RemovedFeatureDetector.detect("""{"swing_animation":1}""")!!.feature
+        )
+    }
 }

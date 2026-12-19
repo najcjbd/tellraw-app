@@ -225,4 +225,16 @@ class SelectorEvaluatorAuditTest {
         assertTrue(r.matched.isEmpty())
         assertTrue(r.notes.isNotEmpty())
     }
+
+    @Test
+    fun javaBoatVariantsAreNotEquivalentTypes() {
+        val oak = GridEntity("o", "minecraft:oak_boat")
+        val spruce = GridEntity("s", "minecraft:spruce_boat")
+        val r = eval("@e[type=oak_boat]", listOf(oak, spruce), edition = "java")
+        assertEquals(listOf("o"), r.matched.map { it.uid })
+        val bad = eval("@a[nbt={Health:}]", listOf(steve5()), edition = "java")
+        assertTrue(bad.neutral)
+    }
+
+    private fun steve5() = GridEntity("p", "minecraft:player")
 }

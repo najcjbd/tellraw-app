@@ -20,15 +20,17 @@ class SimpleTranslatePlannerTest {
         table: Table,
         includeDefaultFallback: Boolean = true,
         bedrockFirstMatch: Boolean = false,
-        target: VersionSpec? = VersionSpec.LATEST
+        target: VersionSpec? = VersionSpec.LATEST,
+        javaSelector: String = "@a",
+        bedrockSelector: String = "@a"
     ): SimpleTranslatePlanner.Result {
         val warnings = mutableListOf<String>()
         return SimpleTranslatePlanner.plan(
             table = table.copy(bedrockFirstMatch = bedrockFirstMatch),
             javaMessageJson = javaBase,
             bedrockMessageJson = bedrockBase,
-            javaSelector = "@a",
-            bedrockSelector = "@a",
+            javaSelector = javaSelector,
+            bedrockSelector = bedrockSelector,
             javaPrefix = null,
             bedrockPrefix = null,
             includeDefaultFallback = includeDefaultFallback,
@@ -710,5 +712,112 @@ class SimpleTranslatePlannerTest {
             includeDefaultFallback = false
         )
         assertTrue(result.warnings.toString(), result.warnings.none { it.contains("未配对") })
+    }
+
+    @Test
+    fun scoreModeConflictingBaseScoresSkipsCommandsInsteadOfUngatedOutput() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(content = listOf(WithArgDraft.Text("A"))),
+                    Row(content = listOf(WithArgDraft.Text("B")))
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            includeDefaultFallback = false,
+            javaSelector = "@a[scores={t=1}]",
+            bedrockSelector = "@a[scores={t=1}]"
+        )
+        assertTrue(result.java.toString(), result.java.isEmpty())
+        assertTrue(result.bedrock.toString(), result.bedrock.isEmpty())
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("同一记分项") })
+    }
+
+    @Test
+    fun scoreModeMergesScoresWithDifferentObjective() {
+        val result = plan(
+            Table(
+                rows = listOf(Row(content = listOf(WithArgDraft.Text("A")))),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            includeDefaultFallback = false,
+            javaSelector = "@a[scores={x=1}]",
+            bedrockSelector = "@a[scores={x=1}]"
+        )
+        assertTrue(result.java.single(), result.java.single().contains("scores={x=1,t=1}"))
+        assertTrue(result.bedrock.single(), result.bedrock.single().contains("scores={x=1,t=1..1}"))
+    }
+
+    @Test
+    fun typeTagAndNamespacedTypesAreNotTreatedAsDisjoint() {
+        val tagResult = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "type=#minecraft:undead", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "type=zombie", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertTrue(tagResult.warnings.toString(), tagResult.warnings.any { it.contains("重叠") })
+
+        val namespaceResult = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "type=zombie", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "type=minecraft:zombie", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertTrue(namespaceResult.warnings.toString(), namespaceResult.warnings.any { it.contains("重叠") })
+        assertFalse(namespaceResult.java[1], namespaceResult.java[1].contains("unless entity @s[tag=!zombie]"))
+    }
+
+    @Test
+    fun familyValuesAreNotTreatedAsDisjoint() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "family=undead", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "family=zombie", content = listOf(WithArgDraft.Text("B")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun bedrockDoesNotOverExcludeMultiParamEarlierRow() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "tag=a,type=zombie", content = listOf(WithArgDraft.Text("Z"))),
+                    Row(params = "tag=a", content = listOf(WithArgDraft.Text("S")))
+                )
+            )
+        )
+        val command = result.bedrock.single()
+        assertFalse("多参数行的补集是 OR，不能被拆成 AND 排除：$command", command.contains("!zombie"))
+        assertTrue("无法精确排除时应提醒重叠：${result.warnings}", result.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun bedrockExcludesSingleParamEarlierRowExactly() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(params = "tag=a", content = listOf(WithArgDraft.Text("A"))),
+                    Row(params = "type=zombie", content = listOf(WithArgDraft.Text("Z")))
+                )
+            ),
+            includeDefaultFallback = false
+        )
+        val command = result.bedrock.single()
+        assertTrue(command, command.contains("@s[type=zombie,tag=!a]"))
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
     }
 }
