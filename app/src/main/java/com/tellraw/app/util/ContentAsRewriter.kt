@@ -50,6 +50,9 @@ object ContentAsRewriter {
 
         components.forEachIndexed { index, component ->
             if (component.type != TextComponentHelper.ComponentType.SELECTOR) return@forEachIndexed
+            if (component.subComponents.any { it.type == TextComponentHelper.SubComponentType.SEPARATOR }) {
+                return@forEachIndexed
+            }
             val content = component.content.trim()
             if (!content.startsWith("@") || !content.contains('[') || ",'sep':" in content) return@forEachIndexed
             val reminders = mutableListOf<String>()

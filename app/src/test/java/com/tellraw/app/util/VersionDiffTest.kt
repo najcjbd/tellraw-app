@@ -314,4 +314,14 @@ class VersionDiffQuoteAwareTest {
         assertTrue("引号内的文本不能被改写：${r.text}", r.text.contains("'components:{x}'"))
         assertTrue(r.text, r.text.contains("tag:"))
     }
+
+    @Test
+    fun testEquipmentMarkerIgnoresQuotedValuesButRecognizesQuotedKeys() {
+        assertFalse(VersionDiff.hasEquipmentMarker("""{id:"x",tag:{display:{Name:'equipment: x'}}}"""))
+        assertEquals(
+            VersionDiff.NbtSyntax.LEGACY,
+            VersionDiff.inferConcreteSyntax("""{id:"minecraft:diamond",tag:{display:{Name:'equipment: x'}}}""")
+        )
+        assertTrue(VersionDiff.hasEquipmentMarker("""{"equipment":{"head":{}}}"""))
+    }
 }

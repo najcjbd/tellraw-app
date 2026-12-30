@@ -820,4 +820,50 @@ class SimpleTranslatePlannerTest {
         assertTrue(command, command.contains("@s[type=zombie,tag=!a]"))
         assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
     }
+
+    @Test
+    fun openScoreBoundsAreNotTreatedAsDisjoint() {
+        val overlap = plan(
+            Table(rows = listOf(
+                Row(params = "scores={k=1..2}", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "scores={k=..5}", content = listOf(WithArgDraft.Text("B")))
+            )),
+            includeDefaultFallback = false
+        )
+        assertTrue(overlap.warnings.toString(), overlap.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun negatedScoreRangeDisjointFromContainedExact() {
+        val disjoint = plan(
+            Table(rows = listOf(
+                Row(params = "scores={k=!1..5}", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "scores={k=3}", content = listOf(WithArgDraft.Text("B")))
+            )),
+            includeDefaultFallback = false
+        )
+        assertFalse(disjoint.warnings.toString(), disjoint.warnings.any { it.contains("重叠") })
+
+        val overlap = plan(
+            Table(rows = listOf(
+                Row(params = "scores={k=!1..5}", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "scores={k=6}", content = listOf(WithArgDraft.Text("B")))
+            )),
+            includeDefaultFallback = false
+        )
+        assertTrue(overlap.warnings.toString(), overlap.warnings.any { it.contains("重叠") })
+    }
+
+    @Test
+    fun javaExclusionsKeepSupportedNegatedTag() {
+        val result = plan(
+            Table(rows = listOf(
+                Row(params = "tag=!a", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "tag=b", content = listOf(WithArgDraft.Text("B")))
+            )),
+            includeDefaultFallback = false
+        )
+        assertTrue(result.java[1], result.java[1].contains("unless entity @s[tag=!a]"))
+        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("无法精确表达反选参数") })
+    }
 }

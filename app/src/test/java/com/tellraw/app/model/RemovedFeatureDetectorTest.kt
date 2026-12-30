@@ -43,4 +43,10 @@ class RemovedFeatureDetectorTest {
             RemovedFeatureDetector.detect("""{"swing_animation":1}""")!!.feature
         )
     }
+
+    @Test fun ignoresMatchingWordsInsideStringValues() {
+        assertNull(RemovedFeatureDetector.detect("""{"text":"condition: hi"}"""))
+        assertNull(RemovedFeatureDetector.detect("""{"text":"map_color:"}"""))
+        assertNull(RemovedFeatureDetector.detect("""{"text":"swing_animation:"}"""))
+    }
 }

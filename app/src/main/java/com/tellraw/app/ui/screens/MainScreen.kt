@@ -1049,7 +1049,11 @@ private fun TranslateTokenBar(
                         }
                     },
                     label = {
-                        Text(stringResource(R.string.translate_token_label, token.ordinal))
+                        if (token.content == TextComponentHelper.SIMPLE_TRANSLATE_KEY) {
+                            Text(stringResource(R.string.with_builder_title))
+                        } else {
+                            Text(stringResource(R.string.translate_token_label, token.ordinal))
+                        }
                     },
                     colors = AssistChipDefaults.assistChipColors(
                         labelColor = MaterialTheme.colorScheme.primary

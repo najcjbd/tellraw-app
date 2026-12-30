@@ -625,4 +625,91 @@ class TranslateComponentTest {
         TextComponentHelper.convertToBedrockJson(listOf(comp), warnings = warnings)
         assertFalse(warnings.toString(), warnings.any { it.contains("含 selector/score") })
     }
+
+    @Test
+    fun simpleTokenDoesNotShiftNormalTokenOrdinalOrPosition() {
+        val simple = TextComponent(
+            ComponentType.TRANSLATE, TextComponentHelper.SIMPLE_TRANSLATE_KEY,
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """{"rows":[]}"""))
+        )
+        val normal = TextComponent(
+            ComponentType.TRANSLATE, "chat.type.text",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"A"},{"text":"B"}]"""))
+        )
+        val markers = TextComponentHelper.componentsToText(listOf(simple, normal))
+        val tokens = TextComponentHelper.componentTokens(markers)
+        assertEquals(2, tokens.size)
+        assertEquals(TextComponentHelper.SIMPLE_TRANSLATE_KEY, tokens[0].content)
+        assertEquals(0, tokens[0].start)
+        assertEquals(0, tokens[0].end)
+        assertEquals(1, tokens[1].ordinal)
+        assertEquals(0, tokens[1].start)
+        assertEquals(
+            """{"rows":[]}""",
+            TextComponentHelper.simpleBlockJsonAt(markers, 0)
+        )
+        val updated = TextComponentHelper.applyTranslateWithAtOrdinal(
+            markers, 1, "new.key", "", "[]", false
+        )
+        requireNotNull(updated)
+        val comps = TextComponentHelper.parseTextComponents(updated)
+        assertEquals(TextComponentHelper.SIMPLE_TRANSLATE_KEY, comps[0].content)
+        assertEquals("new.key", comps[1].content)
+    }
+
+    @Test
+    fun rawtextWordInWithDoesNotTriggerConditionalWarning() {
+        val comp = TextComponent(
+            ComponentType.TRANSLATE, "%%1",
+            mutableListOf(SubComponent(SubComponentType.WITH_JSON, """[{"text":"rawtext"}]"""))
+        )
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToJavaJson(listOf(comp), warnings = warnings)
+        assertFalse(warnings.toString(), warnings.any { it.contains("conditional with.rawtext") })
+
+        val real = TextComponent(
+            ComponentType.TRANSLATE, "%%2",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """{"rawtext":[{"selector":"@s[tag=x]"},{"text":"A"}]}"""
+                )
+            )
+        )
+        val w2 = mutableListOf<String>()
+        TextComponentHelper.convertToJavaJson(listOf(real), warnings = w2)
+        assertTrue(w2.toString(), w2.any { it.contains("conditional with.rawtext") })
+    }
+
+    @Test
+    fun bedrockConditionalRiskDetectsPlainSelectorAndNotWildcardScore() {
+        val selectorOnly = TextComponent(
+            ComponentType.TRANSLATE, "%%2",
+            mutableListOf(
+                SubComponent(SubComponentType.WITH_JSON, """[{"selector":"@e"},{"text":"A"}]""")
+            )
+        )
+        val w1 = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(selectorOnly), warnings = w1)
+        assertTrue(w1.toString(), w1.any { it.contains("含 selector/score") })
+
+        val wildcardScore = TextComponent(
+            ComponentType.TRANSLATE, "%%2",
+            mutableListOf(
+                SubComponent(
+                    SubComponentType.WITH_JSON,
+                    """[{"score":{"name":"*","objective":"t"}},{"text":"A"}]"""
+                )
+            )
+        )
+        val w2 = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(listOf(wildcardScore), warnings = w2)
+        assertFalse(w2.toString(), w2.any { it.contains("含 selector/score") })
+    }
+
+    @Test
+    fun previewPrefersJavaWhenJavaPlaceholderPresentWithPercentLiterals() {
+        assertEquals("A 100%2", TranslatePreview.render("%s 100%%2", listOf("A")))
+        assertEquals("A 50%s", TranslatePreview.render("%s 50%%s", listOf("A")))
+    }
 }

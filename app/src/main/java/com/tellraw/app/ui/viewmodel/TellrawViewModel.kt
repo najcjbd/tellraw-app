@@ -30,9 +30,11 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import javax.inject.Inject
 
 @HiltViewModel
@@ -101,6 +103,7 @@ class TellrawViewModel @Inject constructor(
     private val _executePrefixInput = MutableStateFlow("")
     val executePrefixInput: StateFlow<String> = _executePrefixInput.asStateFlow()
     private var executePrefixSaveJob: Job? = null
+    private var executePrefixPersisted = ""
     
     private val _separatorAsTextComponent = MutableStateFlow(false)
     val separatorAsTextComponent: StateFlow<Boolean> = _separatorAsTextComponent.asStateFlow()
@@ -261,6 +264,7 @@ class TellrawViewModel @Inject constructor(
             // 加载execute前置命令设置
             _executePrefixEnabled.value = loadedSettings.executePrefixEnabled
             _executePrefixInput.value = loadedSettings.executePrefixInput
+            executePrefixPersisted = loadedSettings.executePrefixInput
             _nbtSyntax.value = loadedSettings.nbtSyntax
             
             // 加载separator使用文本组件设置
@@ -500,7 +504,13 @@ class TellrawViewModel @Inject constructor(
         
         // 如果没有旧组件，将前台文本作为纯文本处理
         if (oldComponents.isEmpty()) {
-            _messageInputWithMarkers.value = appendSimpleToken(markersForPlainText(frontendMessage))
+            var markers = markersForPlainText(frontendMessage)
+            if (_simpleBlockJson.isNotBlank() && simpleIndex >= 0) {
+                markers = TextComponentHelper.insertComponentAt(markers, 0, simpleToken(_simpleBlockJson))
+            } else {
+                markers = appendSimpleToken(markers)
+            }
+            _messageInputWithMarkers.value = markers
             lastMessageInput = frontendMessage
             return
         }
@@ -911,6 +921,7 @@ class TellrawViewModel @Inject constructor(
         executePrefixSaveJob = viewModelScope.launch {
             delay(400)
             settingsRepository.setExecutePrefixInput(prefix)
+            executePrefixPersisted = prefix
         }
         generateCommands()
     }
@@ -1224,6 +1235,7 @@ class TellrawViewModel @Inject constructor(
             ) {
                 _defaultUseText.value = false
             }
+            detectAndCountMNCodes(_messageInput.value)
             val prefix = parsed.executePrefix.orEmpty()
             _executePrefixInput.value = prefix
             _executePrefixEnabled.value = prefix.isNotBlank()
@@ -2251,8 +2263,9 @@ class TellrawViewModel @Inject constructor(
      */
     fun setHistoryStorageFilename(filename: String) {
         viewModelScope.launch {
-            // 清理文件名：移除引号和其他非法字符
+            // 清理文件名：移除引号和其他非法字符；清空后回退默认文件名，避免 File(dir, "") 指向目录
             val cleanFilename = filename.trim().replace("\"", "").replace("/", "").replace("\\", "")
+                .ifBlank { "TellrawCommand.txt" }
             settingsRepository.setHistoryStorageFilename(cleanFilename)
             _historyStorageFilename.value = cleanFilename
             historyRepository.setStorageFilename(cleanFilename)
@@ -2561,9 +2574,9 @@ class TellrawViewModel @Inject constructor(
             var pos = 0
             for (i in components.indices) {
                 val c = components[i]
+                if (isSimpleToken(c)) continue
                 val len = c.content.length + c.subComponents.sumOf { it.content.length }
                 if (c.type == TextComponentHelper.ComponentType.TRANSLATE &&
-                    !isSimpleToken(c) &&
                     insertPosition in pos..(pos + len)
                 ) {
                     val migrated = TextComponentHelper.migrateWithMode(
@@ -2897,6 +2910,7 @@ class TellrawViewModel @Inject constructor(
         
         for (i in oldComponents.indices) {
             val component = oldComponents[i]
+            if (isSimpleToken(component)) continue
             val componentLength = component.content.length + component.subComponents.sumOf { it.content.length }
             
             if (deletePosition >= currentPos && deletePosition < currentPos + componentLength) {
@@ -3084,6 +3098,12 @@ class TellrawViewModel @Inject constructor(
         var processed = false
 
         for (component in components) {
+            if (component.type == TextComponentHelper.ComponentType.TRANSLATE &&
+                component.content == TextComponentHelper.SIMPLE_TRANSLATE_KEY
+            ) {
+                result.add(component)
+                continue
+            }
             val componentLength = component.content.length + component.subComponents.sumOf { it.content.length }
 
             if (!processed && component.type == targetComponent &&
@@ -3172,4 +3192,17 @@ class TellrawViewModel @Inject constructor(
             generateCommands()
         }
     }
+    override fun onCleared() {
+        val pending = _executePrefixInput.value
+        if (pending != executePrefixPersisted) {
+            executePrefixSaveJob?.cancel()
+            // 离开界面时把防抖中的输入落盘，避免 400ms 内退出丢失
+            runBlocking(Dispatchers.IO) {
+                settingsRepository.setExecutePrefixInput(pending)
+            }
+            executePrefixPersisted = pending
+        }
+        super.onCleared()
+    }
+
 }
