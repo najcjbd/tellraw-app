@@ -2344,9 +2344,23 @@ object ExecuteConverter {
         }
         if (converted != id) {
             reminders.add("实体 ID $id 已按目标版本改写为 $converted")
-            return "type=" + (if (neg) "!" else "") + converted
         }
-        return param
+        if (versionTarget != null) {
+            val edition = when (direction) {
+                Direction.BEDROCK_TO_JAVA -> com.tellraw.app.model.EntityAvailability.Edition.JAVA
+                Direction.JAVA_TO_BEDROCK -> com.tellraw.app.model.EntityAvailability.Edition.BEDROCK
+            }
+            val issue = com.tellraw.app.model.EntityAvailability.issue(converted, edition, versionTarget)
+            if (issue != null) {
+                val label = (if (versionTarget.edition == com.tellraw.app.model.VersionSpec.Edition.JAVA) "Java " else "基岩 ") +
+                    versionTarget.parts.joinToString(".")
+                reminders.add(
+                    if (issue.unsupportedHere) "目标版本 $label 不支持实体 ${issue.id}；该 type 条件会令选择器报错"
+                    else "目标版本 $label 尚未加入实体 ${issue.id}（从 ${issue.minLabel} 开始加入）；该 type 条件会令选择器报错/条件永不匹配"
+                )
+            }
+        }
+        return "type=" + (if (neg) "!" else "") + converted
     }
 
     /** 条件里的选择器 token（`@e[...]` 等）也做 type= 实体 ID 改写。 */

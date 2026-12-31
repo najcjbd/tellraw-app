@@ -81,6 +81,27 @@ class EntityIdAliasesTest {
         assertEquals("minecraft:zombie", EntityIdAliases.toJavaForVersion("zombie", v194))
         assertEquals("zombie", EntityIdAliases.toJavaForVersion("zombie", v111))
         assertEquals("zombie", EntityIdAliases.toJavaForVersion("zombie", v112))
+
+        // 船/potion 实体 ID 的版本边界（1.21.2 / 1.21.5）
+        val v204 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 20, 4))
+        val v215 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 21, 5))
+        assertEquals("minecraft:boat", EntityIdAliases.toJavaForVersion("minecraft:oak_boat", v204))
+        assertEquals("minecraft:oak_boat", EntityIdAliases.toJavaForVersion("boat", v215))
+        assertEquals("minecraft:chest_boat", EntityIdAliases.toJavaForVersion("minecraft:chest_boat", v204))
+        assertEquals("minecraft:oak_chest_boat", EntityIdAliases.toJavaForVersion("minecraft:chest_boat", v215))
+        assertEquals("minecraft:potion", EntityIdAliases.toJavaForVersion("minecraft:splash_potion", v204))
+        assertEquals("splash_potion", EntityIdAliases.toJavaForVersion("splash_potion", v215))
+        assertEquals("minecraft:splash_potion", EntityIdAliases.toJavaForVersion("potion", v215))
+        assertEquals("minecraft:firework_rocket", EntityIdAliases.toJavaForVersion("fireworks_rocket", v113))
+        assertEquals("minecraft:fireworks_rocket", EntityIdAliases.toJavaForVersion("firework_rocket", v112))
+    }
+
+    @Test
+    fun bedrockAliasesNormalizeLegacyJavaNames() {
+        assertEquals("minecraft:snow_golem", EntityIdAliases.toBedrock("minecraft:snowman"))
+        assertEquals("minecraft:iron_golem", EntityIdAliases.toBedrock("minecraft:villager_golem"))
+        assertEquals("minecraft:fireworks_rocket", EntityIdAliases.toBedrock("minecraft:firework_rocket"))
+        assertEquals("minecraft:tropicalfish", EntityIdAliases.toBedrock("minecraft:tropical_fish"))
     }
 
     @Test
