@@ -24,6 +24,9 @@ object GridConditionEvaluator {
 
     private fun interface SlotMatch {
         fun select(key: String, item: GridItem?): List<SlotCandidate>
+
+        fun selectAll(slots: List<SlotCandidate>): List<SlotCandidate> =
+            slots.flatMap { select(it.key, it.item) }
     }
 
     /** 方块表里的一格：方块 ID + 可选的方块容器物品（槽位号 -> 物品）。 */
@@ -165,7 +168,7 @@ object GridConditionEvaluator {
                             ok = true
                             neutral = true
                         } else {
-                            ok = SelectorEvaluator.matchesNbt(entity, nbt, notes)
+                            ok = SelectorEvaluator.matchesNbt(entity, nbt, notes, target)
                         }
                         consumed = 5
                     }
@@ -582,10 +585,10 @@ object GridConditionEvaluator {
                 if (target != "@s") {
                     notes.add("items 源 $target 的方括号条件未参与求值，网格按当前候选实体的物品近似")
                 }
-                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher, versionTarget)
+                matchesItemPredicate(entitySlotCandidates(entity), slots, predicate, notes, slotMatcher, versionTarget)
             } else {
                 notes.add("items 条件的目标不是 @s（$target），网格按候选实体近似")
-                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher, versionTarget)
+                matchesItemPredicate(entitySlotCandidates(entity), slots, predicate, notes, slotMatcher, versionTarget)
             }
             return CondEval(ok, 6, neutral = neutral)
         }
@@ -607,7 +610,7 @@ object GridConditionEvaluator {
                 notes.add("items 条件的槽位源 $slots 未建模，已按未参与筛选处理")
                 return CondEval(true, 8, neutral = true)
             }
-            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes, slotMatcher, versionTarget)
+            val (ok, neutral) = matchesItemPredicate(blockSlotCandidates(block), slots, predicate, notes, slotMatcher, versionTarget)
             return CondEval(ok, 8, neutral = neutral)
         }
         return null
@@ -740,23 +743,16 @@ object GridConditionEvaluator {
     }
 
     private fun matchesItemPredicate(
-        items: Map<String, GridItem>,
+        allSlots: List<SlotCandidate>,
         slots: String,
         predicate: String,
         notes: MutableList<String>,
         slotMatcher: SlotMatch? = null,
         target: VersionSpec? = null
     ): Pair<Boolean, Boolean> {
-        val candidates = buildList {
-            for ((key, item) in items) {
-                val selected = slotMatcher?.select(key, item)
-                    ?: if (slotMatches(slots, key)) listOf(SlotCandidate(key, item)) else emptyList()
-                for (candidate in selected) {
-                    val it = candidate.item
-                    if (it != null && it.count > 0) add(it)
-                }
-            }
-        }
+        val selected = slotMatcher?.selectAll(allSlots)
+            ?: allSlots.filter { slotMatches(slots, it.key) }
+        val candidates = selected.mapNotNull { it.item }.filter { it.count > 0 }
         val p = predicate.trim()
         if (p.isEmpty()) return candidates.any { true } to false
 
@@ -944,17 +940,41 @@ object GridConditionEvaluator {
             if (min != null && effective.count < min) return false
             if (max != null && effective.count > max) return false
         }
-        (filter["components"] as? SnbtLite.Value.Compound)?.let { comps ->
+        fun componentValue(rawKey: String): SnbtLite.Value? {
+            val key = normalizeComponent(rawKey)
+            if (key == "damage" || key == "minecraft:damage") {
+                effective.damage?.let { return SnbtLite.Value.Num(it.toDouble()) }
+            }
+            return effective.components[key] ?: effective.components[rawKey]
+        }
+        filter["components"]?.let { raw ->
+            val comps = raw as? SnbtLite.Value.Compound ?: run {
+                notes.add("filtered 的 components 不是复合 SNBT，按不匹配处理")
+                return false
+            }
             comps.map.forEach { (k, v) ->
-                val key = normalizeComponent(k)
-                val actual = effective.components[key] ?: effective.components[k]
-                // 1.26.3 的 components 过滤支持精确/部分匹配；网格物品通常只带用户填写组件，按部分匹配近似
+                val actual = componentValue(k)
+                // 1.26.3 的 components 精确匹配；网格物品通常只带用户填写组件，按部分匹配近似
                 if (actual != null && !SnbtLite.matches(v, actual)) {
                     notes.add("filtered 的组件 $k 与网格物品记录不一致，按不匹配处理")
                     return false
                 }
                 if (actual == null) {
                     notes.add("filtered 的组件 $k 在网格物品上未建模，按不匹配处理")
+                    return false
+                }
+            }
+        }
+        filter["predicates"]?.let { raw ->
+            val preds = raw as? SnbtLite.Value.Compound ?: run {
+                notes.add("filtered 的 predicates 不是复合 SNBT，按不匹配处理")
+                return false
+            }
+            notes.add("filtered 的 predicates 仅按组件 SNBT 部分匹配近似，未建模的谓词可能判错")
+            preds.map.forEach { (k, v) ->
+                val actual = componentValue(k)
+                if (actual == null || !SnbtLite.matches(v, actual)) {
+                    notes.add("filtered 的 predicates 组件 $k 与网格物品记录不一致，按不匹配处理")
                     return false
                 }
             }
@@ -1019,11 +1039,10 @@ object GridConditionEvaluator {
         }
     }
 
-    private fun entityHasSlots(e: GridEntity, matchSlot: SlotMatch): Boolean {
-        val known = mutableSetOf<String>()
+    private fun entitySlotCandidates(e: GridEntity): List<SlotCandidate> {
+        val known = linkedSetOf<String>()
         when (EntityRegistry.categoryOf(e.id)) {
             EntityRegistry.Category.PLAYER -> {
-                known += listOf("inventory", "hotbar", "armor", "weapon", "enderchest")
                 for (i in 0..8) known += "hotbar.$i"
                 // 网格主栏键使用 NBT 内部槽 9-35；external inventory.0-26 会在 slotMatches 里 +9。
                 for (i in 0..35) known += "inventory.$i"
@@ -1031,47 +1050,92 @@ object GridConditionEvaluator {
                 known += listOf("weapon.mainhand", "weapon.offhand")
             }
             EntityRegistry.Category.HOSTILE, EntityRegistry.Category.PASSIVE -> {
-                known += listOf("armor", "weapon")
                 known += listOf("armor.head", "armor.chest", "armor.legs", "armor.feet")
                 known += listOf("weapon.mainhand", "weapon.offhand")
-                // 只有能装东西的动物才有 container 槽
-                if (e.id.removePrefix("minecraft:") in setOf(
-                        "donkey", "mule", "llama", "trader_llama"
-                    ) || e.items.keys.any { it.startsWith("container.") }
-                ) known += "container"
+                // 只有能装东西的动物才有 container 槽（见下方 container.N 范围）
             }
             else -> Unit
         }
+        if (e.id.removePrefix("minecraft:") in setOf("donkey", "mule", "llama", "trader_llama")) {
+            for (i in 0..14) known += "container.$i"
+        }
         known += e.items.keys
-        return known.any { key ->
-            val item = e.items[key] ?: e.items[key.removePrefix("slot.")]
-            matchSlot.select(key, item).isNotEmpty()
+        return known.map { key ->
+            SlotCandidate(key, e.items[key] ?: e.items[key.removePrefix("slot.")])
         }
     }
 
-    private fun blockHasSlots(block: GridBlock, matchSlot: SlotMatch): Boolean {
+    private fun blockSlotCandidates(block: GridBlock): List<SlotCandidate> {
         val containerBlocks = setOf(
             "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
             "dispenser", "dropper", "hopper", "brewing_stand", "shulker_box"
         )
         val base = block.id.removePrefix("minecraft:")
         val hasContainer = base in containerBlocks || base.endsWith("_shulker_box")
-        val keys = mutableSetOf<String>()
-        if (hasContainer) keys += "container"
-        for (i in block.items.keys) keys += "container.$i"
-        return keys.any { key ->
-            matchSlot.select(key, block.items[key.removePrefix("container.").toIntOrNull()]).isNotEmpty()
+        val keys = linkedSetOf<String>()
+        if (hasContainer) {
+            val capacity = when (base) {
+                "chest", "trapped_chest", "barrel", "shulker_box" -> 27
+                "dispenser", "dropper" -> 9
+                "hopper" -> 5
+                "furnace", "blast_furnace", "smoker" -> 3
+                "brewing_stand" -> 5
+                else -> if (base.endsWith("_shulker_box")) 27 else 27
+            }
+            val maxKey = block.items.keys.maxOrNull() ?: -1
+            val count = maxOf(capacity, maxKey + 1)
+            for (i in 0 until count) keys += "container.$i"
         }
+        for (i in block.items.keys) keys += "container.$i"
+        return keys.map { key ->
+            SlotCandidate(key, block.items[key.removePrefix("container.").toIntOrNull()])
+        }
+    }
+
+    private fun entityHasSlots(e: GridEntity, matchSlot: SlotMatch): Boolean =
+        matchSlot.selectAll(entitySlotCandidates(e)).isNotEmpty()
+
+    private fun blockHasSlots(block: GridBlock, matchSlot: SlotMatch): Boolean =
+        matchSlot.selectAll(blockSlotCandidates(block)).isNotEmpty()
+
+    /** 原版 SlotRanges 实际认识的内置槽位名/通配符；不支持 `0..8` 区间或负槽位。 */
+    private fun isKnownSlotSourceName(raw: String): Boolean {
+        val name = raw.trim().removePrefix("slot.")
+        val fixed = setOf(
+            "contents", "weapon", "weapon.mainhand", "weapon.offhand", "weapon.*",
+            "armor.head", "armor.chest", "armor.legs", "armor.feet", "armor.body", "armor.*",
+            "saddle", "horse.chest", "player.cursor", "player.crafting.*",
+            "container.*", "hotbar.*", "inventory.*", "enderchest.*",
+            "mob.inventory.*", "horse.*"
+        )
+        if (name in fixed) return true
+        val m = Regex("^(container|hotbar|inventory|enderchest|mob\\.inventory|horse|player\\.crafting)\\.(\\d+)$")
+            .matchEntire(name) ?: return false
+        val n = m.groupValues[2].toIntOrNull() ?: return false
+        val max = when (m.groupValues[1]) {
+            "container" -> 53
+            "hotbar" -> 8
+            "inventory", "enderchest" -> 26
+            "mob.inventory" -> 7
+            "horse" -> 14
+            "player.crafting" -> 3
+            else -> -1
+        }
+        return n in 0..max
     }
 
     /**
      * 解析 Java 26.3 的 <slots> / slot_source：
-     *  - 内置槽位名/通配符（weapon.mainhand、container.0..8 等）；
+     *  - 内置槽位名/通配符（weapon.mainhand、container.* 等；校验原版名称）；
      *  - 自定义 SNBT：slot_range / group / empty / limit_slots / filtered / contents。
      */
     private fun slotSourceMatcher(token: String, notes: MutableList<String>): SlotMatch? {
         val t = token.trim()
         if (!t.startsWith("{")) {
+            if (!isKnownSlotSourceName(t)) {
+                notes.add("槽位源 $t 不是原版认识的槽位名/通配符（原版不支持 0..8 区间或负槽位），已按未参与筛选处理")
+                return null
+            }
             return SlotMatch { key, item ->
                 if (slotMatches(t, key)) listOf(SlotCandidate(key, item)) else emptyList()
             }
@@ -1103,6 +1167,9 @@ object GridConditionEvaluator {
                 if (slots.isNullOrBlank()) {
                     notes.add("slot_range 缺少 slots 字段：$t")
                     null
+                } else if (!isKnownSlotSourceName(slots)) {
+                    notes.add("slot_range 的 slots=$slots 原版不认识（不支持 0..8 这类区间或负槽位，请改用 hotbar.* 等通配符），已按未参与筛选处理")
+                    null
                 } else {
                     val src = str("source")
                     if (src != null && src !in setOf("this", "container", "block")) {
@@ -1130,7 +1197,12 @@ object GridConditionEvaluator {
                         null
                     } else {
                         val usable = matchers.filterNotNull()
-                        SlotMatch { key, item -> usable.flatMap { it.select(key, item) } }
+                        object : SlotMatch {
+                            override fun select(key: String, item: GridItem?) =
+                                usable.flatMap { it.select(key, item) }
+                            override fun selectAll(slots: List<SlotCandidate>) =
+                                usable.flatMap { it.selectAll(slots) }
+                        }
                     }
                 }
             }
@@ -1145,7 +1217,12 @@ object GridConditionEvaluator {
                     SlotMatch { _, _ -> emptyList() }
                 } else {
                     notes.add("limit_slots 按前 $limit 个候选槽位近似（槽位顺序可能与游戏内不同）")
-                    SlotMatch { key, item -> inner.select(key, item).take(limit) }
+                    object : SlotMatch {
+                        override fun select(key: String, item: GridItem?) =
+                            inner.select(key, item).take(limit)
+                        override fun selectAll(slots: List<SlotCandidate>) =
+                            inner.selectAll(slots).take(limit)
+                    }
                 }
             }
             "filtered" -> {
@@ -1155,10 +1232,15 @@ object GridConditionEvaluator {
                     notes.add("filtered slot_source 缺少 slot_source/item_filter，已按未参与筛选处理：$t")
                     null
                 } else {
-                    SlotMatch { key, item ->
-                        inner.select(key, item).filter { candidate ->
-                            matchesItemFilterMap(candidate.item, filter.map, notes)
-                        }
+                    object : SlotMatch {
+                        override fun select(key: String, item: GridItem?) =
+                            inner.select(key, item).filter { candidate ->
+                                matchesItemFilterMap(candidate.item, filter.map, notes)
+                            }
+                        override fun selectAll(slots: List<SlotCandidate>) =
+                            inner.selectAll(slots).filter { candidate ->
+                                matchesItemFilterMap(candidate.item, filter.map, notes)
+                            }
                     }
                 }
             }
@@ -1174,12 +1256,15 @@ object GridConditionEvaluator {
                     notes.add("contents slot_source 的 component=$component 原版不支持（仅 container/bundle_contents/charged_projectiles），已按未参与筛选处理")
                     null
                 } else {
-                    SlotMatch { key, item ->
-                        val outer = inner.select(key, item)
-                        outer.flatMap { candidate ->
-                            val it = candidate.item ?: return@flatMap emptyList()
-                            expandComponentContents(it, component)
-                        }
+                    fun expand(candidate: SlotCandidate): List<SlotCandidate> {
+                        val it = candidate.item ?: return emptyList()
+                        return expandComponentContents(it, component)
+                    }
+                    object : SlotMatch {
+                        override fun select(key: String, item: GridItem?) =
+                            inner.select(key, item).flatMap { expand(it) }
+                        override fun selectAll(slots: List<SlotCandidate>) =
+                            inner.selectAll(slots).flatMap { expand(it) }
                     }
                 }
             }
