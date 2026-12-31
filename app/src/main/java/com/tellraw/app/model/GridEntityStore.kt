@@ -1,6 +1,7 @@
 package com.tellraw.app.model
 
 import com.google.gson.GsonBuilder
+import com.google.gson.JsonParser
 import java.io.File
 import java.util.UUID
 
@@ -302,6 +303,8 @@ data class EditableGridEntity(
     val properties: String = "",
     /** Bedrock haspermission：`camera=enabled,movement=disabled`。 */
     val permissions: String = "",
+    /** Bedrock 资源包实体 `description.particle_effects`：`name=minecraft:xxx` 或 JSON 对象。 */
+    val particleEffects: String = "",
     /** Java predicate：该实体匹配的谓词 ID（逗号分隔）。 */
     val predicates: String = "",
     /** Java advancements：已完成的 ID；`id|criterion` 表示该准则已完成。 */
@@ -412,6 +415,63 @@ data class EditableGridEntity(
             else part.substring(0, i).trim().lowercase() to part.substring(i + 1).trim().lowercase()
         }.toMap()
 
+    /** 解析 Bedrock 资源包 particle_effects：支持 JSON 对象或 `name=minecraft:xxx` 列表。 */
+    fun particleEffectMap(): Map<String, String> {
+        val t = particleEffects.trim()
+        if (t.isEmpty()) return emptyMap()
+        if (t.startsWith("{")) {
+            return try {
+                val obj = JsonParser.parseString(t).asJsonObject
+                obj.entrySet().mapNotNull { (k, v) ->
+                    if (!v.isJsonPrimitive || !v.asJsonPrimitive.isString) null
+                    else k.trim().takeIf { it.isNotEmpty() }?.let { it to v.asString.trim() }
+                }.toMap()
+            } catch (_: Exception) {
+                emptyMap()
+            }
+        }
+        return t.split(',', '，', ';', '\n').mapNotNull { part ->
+            val i = part.indexOf('=')
+            if (i <= 0) return@mapNotNull null
+            val k = part.substring(0, i).trim()
+            val v = part.substring(i + 1).trim()
+            if (k.isEmpty() || v.isEmpty()) null else k to v
+        }.toMap()
+    }
+
+    /** 校验 Bedrock 粒子列表字段；返回问题列表（空 = 格式可用）。 */
+    fun particleEffectIssues(): List<String> {
+        val t = particleEffects.trim()
+        if (t.isEmpty()) return emptyList()
+        val issues = mutableListOf<String>()
+        val map = particleEffectMap()
+        if (t.startsWith("{")) {
+            try {
+                val obj = JsonParser.parseString(t).asJsonObject
+                obj.entrySet().forEach { (k, v) ->
+                    if (!v.isJsonPrimitive || !v.asJsonPrimitive.isString) {
+                        issues.add("粒子列表 JSON 的 $k 值必须是字符串")
+                    }
+                }
+            } catch (_: Exception) {
+                issues.add("粒子列表 JSON 无法解析")
+            }
+        }
+        if (map.isEmpty()) {
+            issues.add("粒子列表为空或无法解析（应写 name=minecraft:xxx 或 JSON 对象）")
+            return issues.distinct()
+        }
+        map.forEach { (name, id) ->
+            if (name.any { it.isWhitespace() }) issues.add("粒子名称 \"$name\" 不应包含空白")
+            if (!id.contains(':')) {
+                issues.add("粒子 $name 的 ID \"$id\" 缺少命名空间（应形如 minecraft:xxx）")
+            } else if (!Regex("^[a-z0-9_.-]+:[a-z0-9_./-]+$").matches(id.lowercase())) {
+                issues.add("粒子 $name 的 ID \"$id\" 格式不符合 Bedrock 资源包标识符")
+            }
+        }
+        return issues.distinct()
+    }
+
     fun predicateSet(): Set<String> =
         predicates.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
@@ -447,6 +507,7 @@ data class EditableGridEntity(
         extraNbt = nbt,
         properties = propertyMap(),
         permissions = permissionMap(),
+        particleEffects = particleEffectMap(),
         predicates = predicateSet(),
         advancements = advancementSet(),
         relations = relationMap().mapValues { it.value.toSet() }

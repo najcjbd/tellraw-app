@@ -46,7 +46,9 @@ data class GridEntity(
     /** Java advancements：已完成的 `id` 或 `id|criterion`。 */
     val advancements: Set<String> = emptySet(),
     /** execute on 关系：关系名 -> 实体 uid（passengers 可多个）。 */
-    val relations: Map<String, Set<String>> = emptyMap()
+    val relations: Map<String, Set<String>> = emptyMap(),
+    /** Bedrock 资源包实体 description.particle_effects：别名 -> 粒子 ID。 */
+    val particleEffects: Map<String, String> = emptyMap()
 ) {
     val isPlayer: Boolean get() = id == "minecraft:player"
 }

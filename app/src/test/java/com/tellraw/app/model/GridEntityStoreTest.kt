@@ -61,19 +61,45 @@ class GridEntityStoreTest {
     }
 
     @Test
+    fun bedrockParticleEffectsListParsingAndValidation() {
+        val compact = EditableGridEntity(
+            particleEffects = "digging=minecraft:warden_dig, sparkle=minecraft:villager_happy"
+        )
+        assertEquals(
+            mapOf("digging" to "minecraft:warden_dig", "sparkle" to "minecraft:villager_happy"),
+            compact.particleEffectMap()
+        )
+        assertEquals(emptyList<String>(), compact.particleEffectIssues())
+        assertEquals(compact.particleEffectMap(), compact.toGridEntity().particleEffects)
+
+        val json = EditableGridEntity(
+            particleEffects = """{"nectar_dripping":"minecraft:nectar_drip_particle"}"""
+        )
+        assertEquals(mapOf("nectar_dripping" to "minecraft:nectar_drip_particle"), json.particleEffectMap())
+        assertEquals(emptyList<String>(), json.particleEffectIssues())
+
+        val bad = EditableGridEntity(particleEffects = "digging=warden_dig")
+        assertTrue(bad.particleEffectIssues().any { it.contains("缺少命名空间") })
+        val badJson = EditableGridEntity(particleEffects = "{not json")
+        assertTrue(badJson.particleEffectIssues().any { it.contains("无法解析") })
+    }
+
+    @Test
     fun storeRoundTrip() {
         val dir = Files.createTempDirectory("grid").toFile()
         val file = File(dir, "grid_entities.json")
         val store = GridEntityStore(file)
         val list = listOf(
             EditableGridEntity(uid = "u1", id = "minecraft:player", name = "Steve", x = 1.0, z = -2.0),
-            EditableGridEntity(uid = "u2", id = "minecraft:zombie", tags = "monster", x = 3.0)
+            EditableGridEntity(uid = "u2", id = "minecraft:zombie", tags = "monster", x = 3.0,
+                particleEffects = "digging=minecraft:warden_dig")
         )
         store.save(list)
         val loaded = store.load()
         assertEquals(2, loaded.size)
         assertEquals("Steve", loaded[0].name)
         assertEquals("monster", loaded[1].tags)
+        assertEquals("digging=minecraft:warden_dig", loaded[1].particleEffects)
         assertEquals(-60.0, loaded[1].y, 0.0)
     }
 
