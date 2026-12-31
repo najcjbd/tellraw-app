@@ -640,7 +640,9 @@ object GridCommandPlanParser {
                             else -> 1.8
                         }
                         val nbtToken = tokens.getOrNull(2)?.takeIf { it.trim().startsWith("{") }
-                        val parsed = parseSummonNbt(nbtToken, notes)
+                        val modernEquipment = target == null ||
+                            (target.edition == VersionSpec.Edition.JAVA && target.atLeast(1, 21, 5))
+                        val parsed = parseSummonNbt(nbtToken, notes, modernEquipment)
                         notes.add(
                             "summon $id 已按临时实体模拟：使用当前坐标/维度、0 视角；" +
                                 (if (nbtToken != null) "已解析 Tags/CustomName/装备等常用 NBT，其余 NBT 仅保留供 nbt= 查询" else "空 tags/scores、无装备")
@@ -660,7 +662,7 @@ object GridCommandPlanParser {
                                 rotationY = 0.0,
                                 hitboxWidth = width,
                                 hitboxHeight = height,
-                                extraNbt = nbtToken ?: ""
+                                extraNbt = parsed?.extraNbt ?: (nbtToken ?: "")
                             )
                             transients?.add(ghost)
                             ctx.copy(entity = ghost, yaw = 0.0, pitch = 0.0)
@@ -676,10 +678,15 @@ object GridCommandPlanParser {
     private data class SummonNbtParts(
         val name: String? = null,
         val tags: Set<String> = emptySet(),
-        val items: Map<String, GridItem> = emptyMap()
+        val items: Map<String, GridItem> = emptyMap(),
+        val extraNbt: String = ""
     )
 
-    private fun parseSummonNbt(token: String?, notes: MutableList<String>): SummonNbtParts? {
+    private fun parseSummonNbt(
+        token: String?,
+        notes: MutableList<String>,
+        modernEquipment: Boolean
+    ): SummonNbtParts? {
         if (token == null) return null
         val map = SnbtLite.parseCompoundLenient(token) ?: run {
             notes.add("summon 的 NBT 解析失败，仅保留原文供 nbt= 查询")
@@ -708,30 +715,47 @@ object GridCommandPlanParser {
         fun putItem(key: String, v: SnbtLite.Value?) {
             parseItemStack(v)?.let { items[key] = it } ?: return
         }
-        (map["HandItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
-            if (list.isNotEmpty()) putItem("weapon.mainhand", list.getOrNull(0))
-            if (list.size > 1) putItem("weapon.offhand", list.getOrNull(1))
-        }
-        (map["ArmorItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
-            // Java ArmorItems 顺序：feet, legs, chest, head
-            if (list.isNotEmpty()) putItem("armor.feet", list.getOrNull(0))
-            if (list.size > 1) putItem("armor.legs", list.getOrNull(1))
-            if (list.size > 2) putItem("armor.chest", list.getOrNull(2))
-            if (list.size > 3) putItem("armor.head", list.getOrNull(3))
-        }
-        (map["equipment"] as? SnbtLite.Value.Compound)?.map?.let { eq ->
-            val keyMap = mapOf(
-                "mainhand" to "weapon.mainhand", "offhand" to "weapon.offhand",
-                "head" to "armor.head", "chest" to "armor.chest",
-                "legs" to "armor.legs", "feet" to "armor.feet", "body" to "armor.body"
-            )
-            eq.forEach { (k, v) -> keyMap[k]?.let { putItem(it, v) } }
+        if (modernEquipment) {
+            if (map.containsKey("HandItems") || map.containsKey("ArmorItems")) {
+                notes.add("Java 1.21.5+ 实体装备字段是 equipment；HandItems/ArmorItems 已被原版忽略，未写入模拟实体")
+            }
+            (map["equipment"] as? SnbtLite.Value.Compound)?.map?.let { eq ->
+                val keyMap = mapOf(
+                    "mainhand" to "weapon.mainhand", "offhand" to "weapon.offhand",
+                    "head" to "armor.head", "chest" to "armor.chest",
+                    "legs" to "armor.legs", "feet" to "armor.feet", "body" to "armor.body"
+                )
+                eq.forEach { (k, v) -> keyMap[k]?.let { putItem(it, v) } }
+            }
+        } else {
+            if (map.containsKey("equipment")) {
+                notes.add("Java 1.21.5 之前实体装备字段是 HandItems/ArmorItems；equipment 已被原版忽略，未写入模拟实体")
+            }
+            (map["HandItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
+                if (list.isNotEmpty()) putItem("weapon.mainhand", list.getOrNull(0))
+                if (list.size > 1) putItem("weapon.offhand", list.getOrNull(1))
+            }
+            (map["ArmorItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
+                // Java ArmorItems 顺序：feet, legs, chest, head
+                if (list.isNotEmpty()) putItem("armor.feet", list.getOrNull(0))
+                if (list.size > 1) putItem("armor.legs", list.getOrNull(1))
+                if (list.size > 2) putItem("armor.chest", list.getOrNull(2))
+                if (list.size > 3) putItem("armor.head", list.getOrNull(3))
+            }
         }
         val name = (map["CustomName"] as? SnbtLite.Value.Str)?.v?.let { SnbtLite.plainText(it) }
+        val retained = map.toMutableMap()
+        if (modernEquipment) {
+            retained.remove("HandItems")
+            retained.remove("ArmorItems")
+        } else {
+            retained.remove("equipment")
+        }
         return SummonNbtParts(
             name = name,
             tags = parseTagList(map["Tags"]),
-            items = items
+            items = items,
+            extraNbt = if (retained.isEmpty()) "" else SnbtLite.serializeCompound(retained)
         )
     }
 

@@ -300,7 +300,7 @@ object SelectorEvaluator {
                         } else if (SnbtLite.parseCompound(value) == null) {
                             notes.add("nbt 结构无法解析，已忽略该条件：$value")
                             neutral = true
-                        } else if (!matchNbt(e, value, notes)) {
+                        } else if (!matchNbt(e, value, notes, target)) {
                             return@filter false
                         }
                     }
@@ -525,16 +525,25 @@ object SelectorEvaluator {
      * 缺失的键会明确提示（通常是实体没填对应字段）。
      */
     /** 供条件求值等外部调用：按网格实体的派生 NBT + 额外 SNBT 判断 nbt=。 */
-    fun matchesNbt(e: GridEntity, raw: String, notes: MutableList<String> = mutableListOf()): Boolean =
-        matchNbt(e, raw, notes)
+    fun matchesNbt(
+        e: GridEntity,
+        raw: String,
+        notes: MutableList<String> = mutableListOf(),
+        target: VersionSpec? = null
+    ): Boolean = matchNbt(e, raw, notes, target)
 
-    private fun matchNbt(e: GridEntity, raw: String, notes: MutableList<String>): Boolean {
+    private fun matchNbt(
+        e: GridEntity,
+        raw: String,
+        notes: MutableList<String>,
+        target: VersionSpec? = null
+    ): Boolean {
         val query = SnbtLite.parseCompound(raw)
         if (query == null) {
             notes.add("nbt 结构无法解析，已忽略该条件：$raw")
             return true
         }
-        val actual = effectiveNbt(e)
+        val actual = effectiveNbt(e, target)
         val ok = SnbtLite.matches(SnbtLite.Value.Compound(query), SnbtLite.Value.Compound(actual))
         if (!ok) {
             val missing = query.keys.filter { it !in actual }
@@ -562,11 +571,13 @@ object SelectorEvaluator {
 
     /** 供关系选择器/NBT 预览使用的派生 NBT 文本（与 nbt= 求值同一来源）。 */
     fun derivedNbtText(e: GridEntity): String =
-        effectiveNbt(e).entries.joinToString(",\n") {
+        effectiveNbt(e, null).entries.joinToString(",\n") {
             "${it.key}: ${SnbtLite.serialize(it.value)}"
         }
 
-    private fun effectiveNbt(e: GridEntity): Map<String, SnbtLite.Value> {
+    private fun effectiveNbt(e: GridEntity, target: VersionSpec? = null): Map<String, SnbtLite.Value> {
+        val modernEquipment = target == null ||
+            (target.edition == VersionSpec.Edition.JAVA && target.atLeast(1, 21, 5))
         val m = linkedMapOf<String, SnbtLite.Value>()
         m["id"] = SnbtLite.Value.Str(e.id)
         if (e.tags.isNotEmpty()) {
@@ -628,21 +639,36 @@ object SelectorEvaluator {
             // 实测 26.2/26.3：玩家主手在 SelectedItem；非玩家主手在 equipment.mainhand。
             if (e.isPlayer) m["SelectedItem"] = SnbtLite.Value.Compound(itemNbt(item))
         }
-        val eq = linkedMapOf<String, SnbtLite.Value>()
-        for ((slot, item) in e.items) {
-            val key = when (slot) {
-                "weapon.mainhand" -> "mainhand"
-                "weapon.offhand" -> "offhand"
-                "armor.head" -> "head"
-                "armor.chest" -> "chest"
-                "armor.legs" -> "legs"
-                "armor.feet" -> "feet"
-                else -> null
-            } ?: continue
-            if (e.isPlayer && slot == "weapon.mainhand") continue
-            eq[key] = SnbtLite.Value.Compound(itemNbt(item))
+        if (!modernEquipment && !e.isPlayer) {
+            fun slotValue(slot: String): SnbtLite.Value =
+                e.items[slot]?.let { SnbtLite.Value.Compound(itemNbt(it)) }
+                    ?: SnbtLite.Value.Compound(emptyMap())
+            m["HandItems"] = SnbtLite.Value.ListV(
+                listOf(slotValue("weapon.mainhand"), slotValue("weapon.offhand"))
+            )
+            m["ArmorItems"] = SnbtLite.Value.ListV(
+                listOf(
+                    slotValue("armor.feet"), slotValue("armor.legs"),
+                    slotValue("armor.chest"), slotValue("armor.head")
+                )
+            )
+        } else {
+            val eq = linkedMapOf<String, SnbtLite.Value>()
+            for ((slot, item) in e.items) {
+                val key = when (slot) {
+                    "weapon.mainhand" -> "mainhand"
+                    "weapon.offhand" -> "offhand"
+                    "armor.head" -> "head"
+                    "armor.chest" -> "chest"
+                    "armor.legs" -> "legs"
+                    "armor.feet" -> "feet"
+                    else -> null
+                } ?: continue
+                if (e.isPlayer && slot == "weapon.mainhand") continue
+                eq[key] = SnbtLite.Value.Compound(itemNbt(item))
+            }
+            if (eq.isNotEmpty()) m["equipment"] = SnbtLite.Value.Compound(eq)
         }
-        if (eq.isNotEmpty()) m["equipment"] = SnbtLite.Value.Compound(eq)
 
         SnbtLite.parseCompoundBody(e.extraNbt)?.let { m.putAll(it) }
         return m

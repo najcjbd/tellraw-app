@@ -220,14 +220,16 @@ class GridConditionAuditTest {
 
 
     @Test
-    fun slotRangesAndNegativeSlotsFollowJavaSemantics() {
+    fun invalidSlotRangesAndNegativeSlotsAreRejectedLikeVanilla() {
         val p = EditableGridEntity(
             uid = "p", id = "minecraft:player", inventory = "9=minecraft:dirt"
         ).toGridEntity()
         val range = eval("if items entity @s inventory.0..8 minecraft:dirt", entity = p, all = listOf(p))
-        assertTrue(range.notes.joinToString(), range.ok)
+        assertTrue(range.ok)
+        assertTrue(range.notes.joinToString(), range.notes.any { it.contains("原版不支持 0..8") })
         val negative = eval("if slots entity @s inventory.-1", entity = p, all = listOf(p))
-        assertFalse("负数槽位不应该平移成有效槽位", negative.ok)
+        assertTrue(negative.ok)
+        assertTrue(negative.notes.joinToString(), negative.notes.any { it.contains("原版不支持") })
     }
 
 
@@ -412,5 +414,89 @@ class GridConditionAuditTest {
             entity = offhand, all = listOf(offhand)
         )
         assertTrue(stringInner.notes.joinToString(), stringInner.notes.any { it.contains("嵌套 slot_source") })
+        val predicateFilter = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon.offhand"},item_filter:{predicates:{"minecraft:lore":"x"}}}""",
+            entity = offhand, all = listOf(offhand)
+        )
+        assertFalse(predicateFilter.ok)
+        assertTrue(predicateFilter.notes.joinToString(), predicateFilter.notes.any { it.contains("predicates") })
+        val malformedPredicates = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon.offhand"},item_filter:{predicates:["x"]}}""",
+            entity = offhand, all = listOf(offhand)
+        )
+        assertFalse(malformedPredicates.ok)
+        assertTrue(malformedPredicates.notes.joinToString(), malformedPredicates.notes.any { it.contains("predicates") })
+
+        val damaged = EditableGridEntity(
+            uid = "d", id = "minecraft:player",
+            equipment = "mainhand=minecraft:diamond_sword d=5"
+        ).toGridEntity()
+        val damageOk = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{components:{"minecraft:damage":5}}}""",
+            entity = damaged, all = listOf(damaged)
+        )
+        assertTrue(damageOk.notes.joinToString(), damageOk.ok)
+        val comp = EditableGridEntity(
+            uid = "c", id = "minecraft:player",
+            equipment = "mainhand=minecraft:diamond_sword{minecraft:custom_data:{foo:1}}"
+        ).toGridEntity()
+        val positivePredicate = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{predicates:{"minecraft:custom_data":{foo:1}}}}""",
+            entity = comp, all = listOf(comp)
+        )
+        assertTrue(positivePredicate.notes.joinToString(), positivePredicate.ok)
+    }
+
+    @Test
+    fun limitSlotsAppliesAcrossWholeSlotRange() {
+        val p = EditableGridEntity(
+            uid = "p", id = "minecraft:player", inventory = "1=minecraft:diamond_sword"
+        ).toGridEntity()
+        val limitedOne = eval(
+            """if items entity @s {type:"limit_slots",limit:1,slot_source:{type:"slot_range",slots:"hotbar.*"}} minecraft:diamond_sword""",
+            entity = p, all = listOf(p)
+        )
+        assertFalse("limit 1 只应检查第一个槽位 hotbar.0", limitedOne.ok)
+        val limitedTwo = eval(
+            """if items entity @s {type:"limit_slots",limit:2,slot_source:{type:"slot_range",slots:"hotbar.*"}} minecraft:diamond_sword""",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(limitedTwo.notes.joinToString(), limitedTwo.ok)
+    }
+
+    @Test
+    fun emptyContainerBlockAndAnimalSlotsExist() {
+        val world = GridConditionEvaluator.GridWorld(
+            blocks = mapOf(
+                "0,-60,0" to GridConditionEvaluator.GridBlock("minecraft:chest"),
+                "1,-60,0" to GridConditionEvaluator.GridBlock("minecraft:hopper")
+            )
+        )
+        val chest0 = eval(
+            "if slots block 0 -60 0 container.0",
+            world = world
+        )
+        assertTrue(chest0.notes.joinToString(), chest0.ok)
+        val chest27 = eval(
+            "if slots block 0 -60 0 container.27",
+            world = world
+        )
+        assertFalse(chest27.ok)
+        val chestFiltered = eval(
+            """if slots block 0 -60 0 {type:"filtered",slot_source:{type:"slot_range",slots:"container.*"},item_filter:{}}""",
+            world = world
+        )
+        assertTrue(chestFiltered.notes.joinToString(), chestFiltered.ok)
+        val hopper9 = eval(
+            "if slots block 1 -60 0 container.9",
+            world = world
+        )
+        assertFalse(hopper9.ok)
+        val donkey = GridEntity("d", "minecraft:donkey")
+        val animal0 = eval(
+            "if slots entity @s container.0",
+            entity = donkey, all = listOf(donkey)
+        )
+        assertTrue(animal0.notes.joinToString(), animal0.ok)
     }
 }

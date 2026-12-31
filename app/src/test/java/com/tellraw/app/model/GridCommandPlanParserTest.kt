@@ -531,7 +531,8 @@ class GridCommandPlanParserTest {
         val result = GridCommandPlanParser.evaluateChain(
             prefix = "execute as @a at @s summon minecraft:zombie $nbt if entity @s[tag=t1]",
             targetSelector = "@e[type=minecraft:zombie]",
-            entities = listOf(player)
+            entities = listOf(player),
+            target = VersionSpec.parse("java:1.21.1")
         )
         requireNotNull(result)
         val ghost = result.matched.single()
@@ -539,8 +540,54 @@ class GridCommandPlanParserTest {
         assertEquals("Bob", ghost.name)
         assertEquals("minecraft:diamond_sword", ghost.items["weapon.mainhand"]?.id)
         assertEquals("minecraft:diamond_helmet", ghost.items["armor.head"]?.id)
-        assertEquals(nbt, ghost.extraNbt)
+        assertTrue(ghost.extraNbt, ghost.extraNbt.contains("HandItems"))
+        assertTrue(ghost.extraNbt, ghost.extraNbt.contains("Tags"))
         assertTrue(result.notes.any { it.contains("Tags/CustomName") })
+    }
+
+    @Test
+    fun summonHandItemsAreIgnoredOnJava1215Plus() {
+        val player = GridEntity("p", "minecraft:player", x = 10.0, y = -60.0, z = 3.0)
+        val nbt = """{HandItems:[{id:"minecraft:diamond_sword",count:1},{}]}"""
+        val result = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie $nbt",
+            targetSelector = "@e[type=minecraft:zombie]",
+            entities = listOf(player),
+            target = VersionSpec.parse("java:1.21.5")
+        )
+        requireNotNull(result)
+        val ghost = result.matched.single()
+        assertTrue(ghost.items.isEmpty())
+        assertTrue(result.notes.any { it.contains("HandItems/ArmorItems") })
+    }
+
+    @Test
+    fun summonIgnoredEquipmentFieldIsAbsentFromGhostNbt() {
+        val player = GridEntity("p", "minecraft:player", x = 10.0, y = -60.0, z = 3.0)
+        val modern = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie {HandItems:[{id:\"minecraft:diamond_sword\",count:1},{}]}",
+            targetSelector = "@e[type=minecraft:zombie,nbt={HandItems:[{id:\"minecraft:diamond_sword\",count:1},{}]}]",
+            entities = listOf(player),
+            target = VersionSpec.parse("java:1.21.5")
+        )
+        requireNotNull(modern)
+        assertTrue(modern.matched.isEmpty())
+        val legacy = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie {equipment:{mainhand:{id:\"minecraft:diamond_sword\",count:1}}}",
+            targetSelector = "@e[type=minecraft:zombie,nbt={equipment:{mainhand:{id:\"minecraft:diamond_sword\",count:1}}}]",
+            entities = listOf(player),
+            target = VersionSpec.parse("java:1.21.1")
+        )
+        requireNotNull(legacy)
+        assertTrue(legacy.matched.isEmpty())
+        val legacyHand = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie {HandItems:[{id:\"minecraft:diamond_sword\",count:1},{}]}",
+            targetSelector = "@e[type=minecraft:zombie,nbt={HandItems:[{id:\"minecraft:diamond_sword\",count:1},{}]}]",
+            entities = listOf(player),
+            target = VersionSpec.parse("java:1.21.1")
+        )
+        requireNotNull(legacyHand)
+        assertEquals(1, legacyHand.matched.size)
     }
 
     @Test
@@ -555,7 +602,15 @@ class GridCommandPlanParserTest {
         requireNotNull(result)
         val ghost = result.matched.single()
         assertEquals("minecraft:shulker_box", ghost.items["weapon.mainhand"]?.id)
-        assertEquals(nbt, ghost.extraNbt)
+        assertTrue(ghost.extraNbt, ghost.extraNbt.contains("equipment"))
+        assertTrue(result.notes.joinToString(), result.notes.none { it.contains("未建模") || it.contains("未参与筛选") })
+        val wrong = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie $nbt if items entity @s {type:\"contents\",slot_source:{type:\"slot_range\",slots:\"weapon\"},component:\"container\"} minecraft:diamond",
+            targetSelector = "@e[type=minecraft:zombie]",
+            entities = listOf(player)
+        )
+        requireNotNull(wrong)
+        assertTrue(wrong.matched.isEmpty())
     }
 
     @Test

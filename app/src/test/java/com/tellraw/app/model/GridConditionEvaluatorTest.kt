@@ -120,7 +120,7 @@ class GridConditionEvaluatorTest {
 
         assertTrue(ok("if slots entity @s armor.*"))
         assertTrue(ok("if slots entity @s hotbar.0"))
-        assertFalse(ok("if slots entity @s hotbar.9"))
+        assertTrue("原版不认识 hotbar.9，按未参与筛选处理", ok("if slots entity @s hotbar.9"))
         assertTrue(ok("if slots entity @s container.*"))
         assertTrue(ok("if slots entity @s inventory.*"))
     }
@@ -202,6 +202,7 @@ class GridConditionEvaluatorTest {
         assertFalse(ok("if items block 0 -60 0 container.1 minecraft:diamond"))
         assertTrue(ok("if slots block 0 -60 0 container.*"))
         assertTrue(ok("if slots block 0 -60 0 container.0"))
-        assertFalse(ok("if slots block 0 -60 0 container.9"))
+        assertTrue(ok("if slots block 0 -60 0 container.9"))
+        assertFalse(ok("if slots block 0 -60 0 container.27"))
     }
 }
