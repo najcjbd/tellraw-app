@@ -908,8 +908,13 @@ object SelectorConverter {
         val removedParams = mutableListOf<String>()
         removedParams.addAll(unparsableParams)
         // Java 1.13+ 的 @a/@p/@r 本身只选玩家，服务器明确拒绝再写 type=（"Option 'type' isn't applicable here"）。
-        var playerOnlyBaseTypeRule = targetVersion == SelectorType.JAVA &&
-            selectorVar in setOf("@a", "@p", "@r") && !legacyJavaSelector
+        // 基岩 1.16 实测 @a/@p 也报 "Type argument applied to player-only selector"（@r 允许 type）。
+        val playerRuleLabel = if (targetVersion == SelectorType.JAVA) "Java 1.13+" else "基岩版"
+        var playerOnlyBaseTypeRule = when (targetVersion) {
+            SelectorType.JAVA -> selectorVar in setOf("@a", "@p", "@r") && !legacyJavaSelector
+            SelectorType.BEDROCK -> selectorVar in setOf("@a", "@p")
+            else -> false
+        }
         var emptyPlayerSelector = false
 
         for (param in params) {
@@ -924,18 +929,25 @@ object SelectorConverter {
                     val isPlayer = body == "player" || body == "minecraft:player"
                     if (!neg && isPlayer) {
                         conversionReminders.add(
-                            "Java 1.13+ 的 $selectorVar 本身只选玩家，不允许再写 type=player；已移除该冗余参数"
+                            "$playerRuleLabel 的 $selectorVar 本身只选玩家，不允许再写 type=player；已移除该冗余参数"
                         )
                         continue
                     }
                     if (neg && !isPlayer && !body.startsWith("#") && body.isNotEmpty()) {
                         conversionReminders.add(
-                            "Java 1.13+ 的 $selectorVar 只选玩家，type=!$bodyRaw 对玩家恒成立；已移除该冗余参数"
+                            "$playerRuleLabel 的 $selectorVar 只选玩家，type=!$bodyRaw 对玩家恒成立；已移除该冗余参数"
                         )
                         continue
                     }
                     if (body.startsWith("#")) {
-                        // 实体类型标签是否包含 player 无法从选择器静态确定；改用 @e[type=#tag]
+                        if (targetVersion == SelectorType.BEDROCK) {
+                            removedParams.add(paramName)
+                            conversionReminders.add(
+                                getStringSafely(context, R.string.bedrock_type_tag_not_supported, paramName)
+                            )
+                            continue
+                        }
+                        // Java 实体类型标签是否包含 player 无法从选择器静态确定；改用 @e[type=#tag]
                         // 保留标签过滤本身，并提醒 base 已变化。
                         selectorVar = "@e"
                         playerOnlyBaseTypeRule = false
@@ -947,11 +959,11 @@ object SelectorConverter {
                         continue
                     }
                     // 正条件 type=非玩家 或 type=!player：与“只选玩家”的 base 求交为空。
-                    // 用 @e[type=player,name=] 表达空结果（Java 1.13+ 合法且不匹配任何玩家）。
                     emptyPlayerSelector = true
                     conversionReminders.add(
-                        "Java 1.13+ 的 $selectorVar 只选玩家，$param 与它组合结果为空；" +
-                            "已改写为空选择器 @e[type=player,name=]（其余参数不再保留）"
+                        "$playerRuleLabel 的 $selectorVar 只选玩家，$param 与它组合结果为空；已改写为空选择器" +
+                            (if (targetVersion == SelectorType.JAVA) "@e[type=player,name=]" else "@e[type=player,name=\"\"]") +
+                            "（其余参数不再保留）"
                     )
                     break
                 }
@@ -1061,7 +1073,12 @@ object SelectorConverter {
         }
         
         if (emptyPlayerSelector) {
-            return Triple("@e[type=player,name=]", removedParams, conversionReminders)
+            val emptySelector = if (targetVersion == SelectorType.BEDROCK) {
+                "@e[type=player,name=\"\"]"
+            } else {
+                "@e[type=player,name=]"
+            }
+            return Triple(emptySelector, removedParams, conversionReminders)
         }
         // 重构选择器
         val newSelector = if (filteredParams.isNotEmpty()) {
@@ -1167,6 +1184,24 @@ object SelectorConverter {
             } else {
                 if (converted != id) {
                     reminders.add(getStringSafely(context, R.string.entity_id_converted, id, converted))
+                }
+                if (versionTarget != null) {
+                    val edition = when (targetVersion) {
+                        SelectorType.JAVA -> EntityAvailability.Edition.JAVA
+                        SelectorType.BEDROCK -> EntityAvailability.Edition.BEDROCK
+                        else -> null
+                    }
+                    val issue = edition?.let { EntityAvailability.issue(converted, it, versionTarget) }
+                    if (issue != null) {
+                        val verLabel = describeVersion(context, versionTarget)
+                        reminders.add(
+                            if (issue.unsupportedHere) {
+                                "目标版本 $verLabel 不支持实体 ${issue.id}（该版本没有此实体）；该 type= 条件会令选择器报错，请改用该版本存在的实体或删除条件"
+                            } else {
+                                "目标版本 $verLabel 尚未加入实体 ${issue.id}（从 ${issue.minLabel} 开始加入）；该 type= 条件会令选择器报错/条件永不匹配，请改用该版本存在的实体或删除条件"
+                            }
+                        )
+                    }
                 }
                 "type=" + (if (neg) "!" else "") + converted
             }

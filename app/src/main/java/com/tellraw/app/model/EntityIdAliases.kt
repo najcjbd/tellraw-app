@@ -70,7 +70,9 @@ object EntityIdAliases {
             setOf("minecraft:breeze_wind_charge_projectile"), null
         ),
         Alias(BOAT_JAVA, setOf("minecraft:boat"), "基岩用统一的 boat"),
-        Alias(CHEST_BOAT_JAVA, setOf("minecraft:chest_boat"), "基岩用统一的 chest_boat")
+        Alias(CHEST_BOAT_JAVA, setOf("minecraft:chest_boat"), "基岩用统一的 chest_boat"),
+        Alias(setOf("minecraft:firework_rocket"), setOf("minecraft:fireworks_rocket"), "基岩旧 ID"),
+        Alias(setOf("minecraft:tropical_fish"), setOf("minecraft:tropicalfish"), "基岩旧 ID")
     )
 
     private val ID_TO_GROUP: Map<String, Alias> = buildMap {
@@ -85,8 +87,9 @@ object EntityIdAliases {
     /** 统一到 Java 侧的代表 ID（用于显示名/族/求值匹配）；已经是 Java 写法时保留原 ID，避免同组变体互相等价。 */
     fun canonical(id: String): String {
         val t = n(id)
-        val g = ID_TO_GROUP[t] ?: return t
-        if (t in g.java) return t
+        val norm = JAVA_1_13_RENAMES[t] ?: JAVA_1_16_RENAMES[t] ?: t
+        val g = ID_TO_GROUP[norm] ?: return norm
+        if (norm in g.java) return norm
         return g.java.first()
     }
 
@@ -107,7 +110,8 @@ object EntityIdAliases {
         "minecraft:xp_bottle" to "minecraft:experience_bottle",
         "minecraft:xp_orb" to "minecraft:experience_orb",
         "minecraft:commandblock_minecart" to "minecraft:command_block_minecart",
-        "minecraft:evocation_fangs" to "minecraft:evoker_fangs"
+        "minecraft:evocation_fangs" to "minecraft:evoker_fangs",
+        "minecraft:fireworks_rocket" to "minecraft:firework_rocket"
     )
 
     // 僵尸猪人 -> 僵尸猪灵是 1.16 才改的（1.13.2/1.15.2 实测仍只认 zombie_pigman）。
@@ -120,27 +124,64 @@ object EntityIdAliases {
      * <1.13 用扁平化前旧 ID，1.13–1.15 僵尸猪人仍用旧 ID，>=1.16 用 zombified_piglin）。
      */
     fun toJavaForVersion(id: String, target: VersionSpec?): String? {
-        val modern = toJava(id) ?: return null
-        if (target == null || target.edition != VersionSpec.Edition.JAVA || target == VersionSpec.LATEST) {
-            return modern
-        }
-        val t = n(modern)
-        val hadNamespace = modern.contains(':')
-        val normalized = JAVA_1_13_RENAMES[t]
-            ?: JAVA_1_16_RENAMES[t]
-            ?: if (t == "minecraft:zombie_pigman") "minecraft:zombified_piglin" else t
+        val raw = id.trim().removeSurrounding("\"").lowercase()
+        val t0 = n(raw)
+        var hadNamespace = raw.contains(':')
+        // null / LATEST / 非 Java 目标 => Java 输出按最新版处理
+        val jt = target?.takeIf { it != VersionSpec.LATEST && it.edition == VersionSpec.Edition.JAVA }
         fun preserveNamespaceStyle(id: String, forceNamespace: Boolean): String {
             // 1.8.9/1.9.4 实测 type= 必须带命名空间（如 type=minecraft:zombie / minecraft:player），
             // 1.11.2 起才允许省略 minecraft:；发生版本改名时写全命名空间，未改名时保留用户原写法。
-            val needsNs = !target.atLeast(1, 11)
+            val needsNs = jt != null && !jt.atLeast(1, 11)
             if ((needsNs || forceNamespace) && !id.contains(':')) return "minecraft:$id"
             if (!hadNamespace && !needsNs && !forceNamespace && id.startsWith("minecraft:")) {
                 return id.removePrefix("minecraft:")
             }
             return id
         }
-        if (target.atLeast(1, 13)) {
-            val resolved = if (!target.atLeast(1, 16) && normalized == "minecraft:zombified_piglin") {
+
+        // 船：Java 1.21.2 把统一的 boat/chest_boat 拆成各木材实体 ID。
+        val boatKind = when {
+            t0 in BOAT_JAVA || t0 == "minecraft:boat" -> "boat"
+            t0 in CHEST_BOAT_JAVA || t0 == "minecraft:chest_boat" -> "chest_boat"
+            else -> null
+        }
+        if (boatKind != null) {
+            val modern = jt == null || jt.atLeast(1, 21, 2)
+            val out = if (modern) {
+                when (t0) {
+                    "minecraft:boat" -> "minecraft:oak_boat"
+                    "minecraft:chest_boat" -> "minecraft:oak_chest_boat"
+                    else -> t0
+                }
+            } else {
+                "minecraft:$boatKind"
+            }
+            return preserveNamespaceStyle(out, forceNamespace = out != t0)
+        }
+
+        // 药水：Java 1.21.5 把统一的 potion 拆成 splash_potion / lingering_potion。
+        if (t0 == "minecraft:potion" || t0 == "minecraft:splash_potion" || t0 == "minecraft:lingering_potion") {
+            val modern = jt == null || jt.atLeast(1, 21, 5)
+            val out = if (modern) {
+                if (t0 == "minecraft:potion") "minecraft:splash_potion" else t0
+            } else {
+                "minecraft:potion"
+            }
+            return preserveNamespaceStyle(out, forceNamespace = out != t0)
+        }
+
+        val modern = toJava(id) ?: return null
+        hadNamespace = hadNamespace || modern.contains(':')
+        val t = n(modern)
+        val normalized = JAVA_1_13_RENAMES[t]
+            ?: JAVA_1_16_RENAMES[t]
+            ?: if (t == "minecraft:zombie_pigman") "minecraft:zombified_piglin" else t
+        if (jt == null) {
+            return preserveNamespaceStyle(normalized, forceNamespace = normalized != t)
+        }
+        if (jt.atLeast(1, 13)) {
+            val resolved = if (!jt.atLeast(1, 16) && normalized == "minecraft:zombified_piglin") {
                 "minecraft:zombie_pigman"
             } else normalized
             return preserveNamespaceStyle(resolved, forceNamespace = resolved != t)
@@ -167,7 +208,10 @@ object EntityIdAliases {
     fun toBedrock(id: String): String? {
         val raw = id.trim().removeSurrounding("\"").lowercase()
         val t = n(raw)
-        val g = ID_TO_GROUP[t] ?: return raw
+        // 先把 Java 旧名（snowman/villager_golem/ender_crystal 等）归一到现代名，再查基岩对照
+        val normalizedT = JAVA_1_13_RENAMES[t]
+        val key = normalizedT ?: t
+        val g = ID_TO_GROUP[key] ?: return normalizedT ?: raw
         // 有多个基岩写法时优先用当前版本的那个（如 villager_v2 / vindicator）
         return g.bedrock.firstOrNull()
     }

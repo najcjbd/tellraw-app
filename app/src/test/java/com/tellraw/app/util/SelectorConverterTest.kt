@@ -2946,7 +2946,7 @@ class SelectorConverterTest {
         val conversion = SelectorConverter.convertJavaToBedrock(selector, context)
         assertTrue("应包含x=9.5", conversion.bedrockSelector.contains("x=9.5"))
         assertTrue("应包含y=6", conversion.bedrockSelector.contains("y=6"))
-        assertTrue("应包含type=player", conversion.bedrockSelector.contains("type=player"))
+        assertFalse("基岩版 @a 不允许 type=player（实测报 player-only selector）", conversion.bedrockSelector.contains("type=player"))
         assertTrue("应包含name=Test", conversion.bedrockSelector.contains("name=Test"))
     }
 
@@ -3910,11 +3910,11 @@ class SelectorConverterTest {
         )
         assertTrue(mixedReminders.any { it.contains("同时") })
 
-        // 基岩统一 boat 无法用单一 Java ID 表达 -> 丢弃条件 + 提醒
+        // Java 1.21.2 起 Boat 实体拆成各木材 ID；默认（最新）输出沿用现代 ID 并提醒
         val (boat, _, boatReminders) = SelectorConverter.filterSelectorParameters(
             "@e[type=minecraft:boat]", SelectorType.JAVA, context
         )
-        assertEquals("@e", boat)
+        assertEquals("@e[type=minecraft:oak_boat]", boat)
         assertTrue(boatReminders.any { it.contains("boat") })
     }
 
@@ -4164,5 +4164,121 @@ class SelectorConverterTest {
             "@a[type=!zombie]", SelectorType.JAVA, context, target = modern
         )
         assertEquals("@a", redundant.first)
+    }
+
+
+    @Test
+    fun testEntityAvailabilityWarnsForTargetVersion() {
+        val v189 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 8, 9)
+        )
+        val v112 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 12, 2)
+        )
+        val v113 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 13, 2)
+        )
+        val v114 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 14)
+        )
+        val pillagerOld = SelectorConverter.filterSelectorParameters(
+            "@e[type=pillager]", SelectorType.JAVA, context, target = v113
+        )
+        assertTrue(pillagerOld.third.any { it.contains("尚未加入") && it.contains("1.14") })
+        val pillagerOk = SelectorConverter.filterSelectorParameters(
+            "@e[type=pillager]", SelectorType.JAVA, context, target = v114
+        )
+        assertFalse(pillagerOk.third.any { it.contains("尚未加入") })
+
+        val evokerOld = SelectorConverter.filterSelectorParameters(
+            "@e[type=evoker]", SelectorType.JAVA, context, target = v189
+        )
+        assertTrue(evokerOld.first, evokerOld.first.contains("type=minecraft:evocation_illager"))
+        assertTrue(evokerOld.third.any { it.contains("尚未加入") && it.contains("1.11") })
+
+        val codOld = SelectorConverter.filterSelectorParameters(
+            "@e[type=cod]", SelectorType.JAVA, context, target = v112
+        )
+        assertTrue(codOld.third.any { it.contains("尚未加入") && it.contains("1.13") })
+
+        val b119 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.BEDROCK, listOf(1, 19, 63)
+        )
+        val camelOld = SelectorConverter.filterSelectorParameters(
+            "@e[type=camel]", SelectorType.BEDROCK, context, target = b119
+        )
+        assertTrue(camelOld.third.any { it.contains("尚未加入") && it.contains("1.20") })
+
+        val b12645 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.BEDROCK, listOf(1, 26, 45, 1)
+        )
+        val cushionOld = SelectorConverter.filterSelectorParameters(
+            "@e[type=cushion]", SelectorType.BEDROCK, context, target = b12645
+        )
+        assertTrue(cushionOld.third.toString(), cushionOld.third.any { it.contains("尚未加入") })
+
+        val mannequin = SelectorConverter.filterSelectorParameters(
+            "@e[type=mannequin]", SelectorType.BEDROCK, context, target = b12645
+        )
+        assertTrue(mannequin.third.toString(), mannequin.third.any { it.contains("不支持实体") })
+    }
+
+    @Test
+    fun testBoatPotionFireworkEntityIdsByVersion() {
+        val v1204 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val v1215 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 21, 5)
+        )
+        val b = SelectorConverter.filterSelectorParameters(
+            "@e[type=oak_boat]", SelectorType.JAVA, context, target = v1204
+        )
+        assertEquals("@e[type=minecraft:boat]", b.first)
+        val modernBoat = SelectorConverter.filterSelectorParameters(
+            "@e[type=boat]", SelectorType.JAVA, context, target = v1215
+        )
+        assertEquals("@e[type=minecraft:oak_boat]", modernBoat.first)
+        val oldSplash = SelectorConverter.filterSelectorParameters(
+            "@e[type=splash_potion]", SelectorType.JAVA, context, target = v1204
+        )
+        assertEquals("@e[type=minecraft:potion]", oldSplash.first)
+        val modernSplash = SelectorConverter.filterSelectorParameters(
+            "@e[type=splash_potion]", SelectorType.JAVA, context, target = v1215
+        )
+        assertEquals("@e[type=splash_potion]", modernSplash.first)
+        val bedSnow = SelectorConverter.filterSelectorParameters(
+            "@e[type=snowman]", SelectorType.BEDROCK, context
+        )
+        assertEquals("@e[type=minecraft:snow_golem]", bedSnow.first)
+    }
+
+    @Test
+    fun testBedrockPlayerOnlySelectorTypeRule() {
+        val b116 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.BEDROCK, listOf(1, 16, 221)
+        )
+        val redundant = SelectorConverter.filterSelectorParameters(
+            "@a[type=player,tag=vip]", SelectorType.BEDROCK, context, target = b116
+        )
+        assertEquals("@a[tag=vip]", redundant.first)
+        assertTrue(redundant.third.any { it.contains("type=player") })
+
+        val neg = SelectorConverter.filterSelectorParameters(
+            "@p[type=!zombie]", SelectorType.BEDROCK, context, target = b116
+        )
+        assertEquals("@p", neg.first)
+
+        val impossible = SelectorConverter.filterSelectorParameters(
+            "@a[type=zombie]", SelectorType.BEDROCK, context, target = b116
+        )
+        assertEquals("@e[type=player,name=\"\"]", impossible.first)
+        assertTrue(impossible.third.any { it.contains("结果为空") })
+
+        // 基岩 @r 实测允许 type（无 player-only 限制），保持原样
+        val atR = SelectorConverter.filterSelectorParameters(
+            "@r[type=zombie]", SelectorType.BEDROCK, context, target = b116
+        )
+        assertEquals("@r[type=zombie]", atR.first)
     }
 }
