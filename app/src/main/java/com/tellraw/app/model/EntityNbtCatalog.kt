@@ -30,6 +30,9 @@ object EntityNbtCatalog {
             s("RadiusPerTick", "RadiusPerTick", KnownNbt.Kind.FLOAT, ""),
             s("ReapplicationDelay", "ReapplicationDelay", KnownNbt.Kind.INT, ""),
             s("WaitTime", "WaitTime", KnownNbt.Kind.INT, ""),
+            s("custom_particle", "粒子 custom_particle（复合，按 26.3 粒子 schema 校验）", KnownNbt.Kind.COMPOUND, "type + 配置；trail.target / vibration.destination.pos 是 3D 坐标"),
+            s("potion_contents", "药水内容 potion_contents（复合）", KnownNbt.Kind.COMPOUND, "potion / custom_effects"),
+            s("potion_duration_scale", "药水时长倍率 potion_duration_scale", KnownNbt.Kind.FLOAT, "默认 1.0"),
         ),
         "minecraft:armadillo" to listOf(
             s("AgeLocked", "锁定年龄 AgeLocked", KnownNbt.Kind.BOOL, ""),

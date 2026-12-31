@@ -20,6 +20,7 @@ class GridEntityStoreCompatTest {
         assertEquals("", e.nbt)
         assertEquals("", e.properties)
         assertEquals("", e.permissions)
+        assertEquals("", e.particleEffects)
         // 不应因 null 字段崩溃
         val ge = e.toGridEntity()
         assertEquals("u1", ge.uid)

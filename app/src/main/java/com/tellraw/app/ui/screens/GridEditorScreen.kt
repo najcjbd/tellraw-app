@@ -89,6 +89,7 @@ import com.tellraw.app.model.GridDimensionState
 import com.tellraw.app.model.GridSettingsStore
 import com.tellraw.app.model.GridUiSettings
 import com.tellraw.app.model.GridItem
+import com.tellraw.app.model.JavaParticleSchema
 import com.tellraw.app.model.KnownNbt
 import com.tellraw.app.model.SnbtLite
 import com.tellraw.app.model.SelectorEvaluator
@@ -122,7 +123,7 @@ private val EditableGridEntitySaver: Saver<EditableGridEntity?, List<Any>> = Sav
             e.x, e.y, e.z, e.scores, e.equipment, e.inventory,
             e.gamemode, e.level, e.rotationX, e.rotationY, e.nbt,
             e.properties, e.permissions, e.predicates, e.advancements,
-            e.customKey ?: "", e.relations ?: ""
+            e.customKey ?: "", e.relations ?: "", e.particleEffects
         )
     },
     restore = { v ->
@@ -149,7 +150,8 @@ private val EditableGridEntitySaver: Saver<EditableGridEntity?, List<Any>> = Sav
             predicates = v[18] as String,
             advancements = v[19] as String,
             customKey = (v[20] as String).ifBlank { null },
-            relations = (v.getOrNull(21) as? String).orEmpty()
+            relations = (v.getOrNull(21) as? String).orEmpty(),
+            particleEffects = (v.getOrNull(22) as? String).orEmpty()
         )
     }
 )
@@ -1556,6 +1558,7 @@ private fun EntityEditorDialog(
     }
     var properties by rememberSaveable(initial.uid) { mutableStateOf(initial.properties) }
     var permissions by rememberSaveable(initial.uid) { mutableStateOf(initial.permissions) }
+    var particleEffects by rememberSaveable(initial.uid) { mutableStateOf(initial.particleEffects) }
     var predicates by rememberSaveable(initial.uid) { mutableStateOf(initial.predicates) }
     var advancements by rememberSaveable(initial.uid) { mutableStateOf(initial.advancements) }
     var customKey by rememberSaveable(initial.uid) { mutableStateOf(initial.customKey.orEmpty()) }
@@ -1652,6 +1655,17 @@ private fun EntityEditorDialog(
                 OutlinedTextField(permissions, { permissions = it },
                     label = { Text("基岩权限（camera=enabled）") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(particleEffects, { particleEffects = it },
+                    label = { Text("资源包粒子列表（particle_effects：name=minecraft:xxx 或 JSON）") },
+                    singleLine = true, modifier = Modifier.fillMaxWidth())
+                val peIssues = EditableGridEntity(particleEffects = particleEffects).particleEffectIssues()
+                if (peIssues.isNotEmpty()) {
+                    Text(
+                        peIssues.joinToString("；"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
                 OutlinedTextField(predicates, { predicates = it },
                     label = { Text("Java 谓词 ID（逗号分隔）") },
                     singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -1743,6 +1757,7 @@ private fun EntityEditorDialog(
                                 nbt = nbt,
                                 properties = properties,
                                 permissions = permissions,
+                                particleEffects = particleEffects,
                                 predicates = predicates,
                                 advancements = advancements,
                                 customKey = customKey.ifBlank { null },
@@ -1938,6 +1953,15 @@ private fun entityNbtText(e: EditableGridEntity): String = buildString {
     if (rel.isNotEmpty()) {
         append("\n  // execute on: ${rel.entries.joinToString("; ") { (k, v) -> "$k=${v.joinToString("|")}" }}")
     }
+    val pe = e.particleEffectMap()
+    if (pe.isNotEmpty()) {
+        append("\n  // Bedrock resource_pack description.particle_effects: " +
+            pe.entries.joinToString(", ") { (k, v) -> "$k=\"$v\"" })
+    }
+    val peIssues = e.particleEffectIssues()
+    if (peIssues.isNotEmpty()) {
+        append("\n  // 粒子列表警告: ${peIssues.joinToString("；")}")
+    }
     append("\n}")
 }
 
@@ -1960,6 +1984,11 @@ private fun QuickNbtDialog(
         mutableStateMapOf<String, String>().apply { KnownNbt.fillQuick(nbtText, this, entityId) }
     }
     var branchKey by rememberSaveable { mutableStateOf("") }
+    val manualParticleSchema = remember(text, entityId) {
+        if (entityId != "minecraft:area_effect_cloud") null
+        else SnbtLite.parseCompoundBody(text)?.get("custom_particle")
+            ?.let { JavaParticleSchema.validate(it) }
+    }
 
     fun rebuild() {
         val merged = KnownNbt.merge(text, quick, entityId)
@@ -2063,6 +2092,13 @@ private fun QuickNbtDialog(
                     label = { Text("手动 NBT（多个键用逗号分隔）") },
                     modifier = Modifier.fillMaxWidth()
                 )
+                if (manualParticleSchema != null && !manualParticleSchema.ok) {
+                    Text(
+                        "custom_particle：${manualParticleSchema.errors.joinToString("；")}",
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                }
 
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("取消") }
@@ -2076,6 +2112,7 @@ private fun QuickNbtDialog(
     if (branchSpec != null) {
         NbtBranchDialog(
             spec = branchSpec,
+            entityId = entityId,
             value = quick[branchSpec.key].orEmpty(),
             onDismiss = { branchKey = "" },
             onApply = { raw ->
@@ -2092,11 +2129,15 @@ private fun QuickNbtDialog(
 private fun NbtBranchDialog(
     spec: KnownNbt.Spec,
     value: String,
+    entityId: String = "",
     onDismiss: () -> Unit,
     onApply: (String) -> Unit
 ) {
     var text by rememberSaveable(value) { mutableStateOf(value) }
-    val valid = text.isBlank() || SnbtLite.parseValue(text) != null
+    val particleSchema = if (
+        entityId == "minecraft:area_effect_cloud" && spec.key == "custom_particle" && text.isNotBlank()
+    ) JavaParticleSchema.validateText(text) else null
+    val valid = text.isBlank() || (SnbtLite.parseValue(text) != null && (particleSchema?.ok ?: true))
     Dialog(onDismissRequest = onDismiss) {
         Surface(shape = RoundedCornerShape(16.dp), tonalElevation = 6.dp) {
             Column(
@@ -2108,6 +2149,14 @@ private fun NbtBranchDialog(
                     if (spec.kind == KnownNbt.Kind.LIST) "列表值（[...]）" else "复合值（{...}）",
                     style = MaterialTheme.typography.labelSmall
                 )
+                if (spec.key == "custom_particle") {
+                    Text(
+                        "Java 26.3 粒子 schema：${JavaParticleSchema.TYPES.size} 种原版粒子；" +
+                            "trail.target 与 vibration.destination.pos 必须是 3 个坐标。",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 OutlinedTextField(
                     value = text,
                     onValueChange = { text = it },
@@ -2116,8 +2165,18 @@ private fun NbtBranchDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
                 if (!valid) {
-                    Text("SNBT 无法解析", color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.labelSmall)
+                    Text(
+                        if (SnbtLite.parseValue(text) == null) "SNBT 无法解析"
+                        else (particleSchema?.errors?.joinToString("；") ?: "SNBT 不符合 schema"),
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.labelSmall
+                    )
+                } else if (particleSchema != null && particleSchema.warnings.isNotEmpty()) {
+                    Text(
+                        particleSchema.warnings.joinToString("；"),
+                        color = MaterialTheme.colorScheme.tertiary,
+                        style = MaterialTheme.typography.labelSmall
+                    )
                 }
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton(onClick = onDismiss) { Text("取消") }

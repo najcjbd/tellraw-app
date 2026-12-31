@@ -101,6 +101,26 @@ class KnownNbtTest {
         assertTrue(out["attributes"]?.contains("movement_speed") == true)
     }
 
+    @Test fun areaEffectCloudParticleSchemaFields() {
+        val specs = KnownNbt.specsFor("minecraft:area_effect_cloud")
+        assertTrue(specs.any { it.key == "custom_particle" && it.kind == KnownNbt.Kind.COMPOUND })
+        assertTrue(specs.any { it.key == "potion_contents" && it.kind == KnownNbt.Kind.COMPOUND })
+        assertTrue(specs.any { it.key == "potion_duration_scale" && it.kind == KnownNbt.Kind.FLOAT })
+        val merged = KnownNbt.merge(
+            "",
+            mapOf("custom_particle" to """{type:"minecraft:trail",target:[1.0,2.0,3.0],color:1,duration:20}"""),
+            "minecraft:area_effect_cloud"
+        )
+        requireNotNull(merged)
+        assertTrue(merged, merged.contains("custom_particle:{"))
+        assertTrue(merged, merged.contains("target:[1.0,2.0,3.0]"))
+        val out = mutableMapOf<String, String>()
+        KnownNbt.fillQuick(
+            merged!!, out, "minecraft:area_effect_cloud"
+        )
+        assertTrue(out["custom_particle"]?.contains("minecraft:trail") == true)
+    }
+
     @Test fun invalidManualNbtReturnsNull() {
         assertNull(KnownNbt.merge("Health:", mapOf("Health" to "20")))
     }
