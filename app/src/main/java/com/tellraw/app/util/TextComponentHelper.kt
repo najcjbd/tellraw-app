@@ -263,8 +263,8 @@ object TextComponentHelper {
                 val typeEnd = indexOfUnescaped(text, MARKER_END.toString(), i + 1)
                 
                 if (typeEnd == -1) {
-                    // 没有找到类型结束标记，把标记之后的全部当普通文本处理
-                    components.add(TextComponent(ComponentType.TEXT, unescapeContent(text.substring(componentStart))))
+                    // 没有找到类型结束标记：说明这不是合法组件标记，必须保留原始反斜杠，不能 unescape
+                    components.add(TextComponent(ComponentType.TEXT, text.substring(componentStart)))
                     // 必须把 componentStart 推到底：否则结尾的"处理剩余普通文本"会把同一段再加一遍
                     // （实测 @aྈselector༴abྈ -> extra 里 abྈ 出现两次）
                     componentStart = text.length
@@ -777,18 +777,20 @@ object TextComponentHelper {
                         )
                     }.getOrNull()
                     if (converted != null) {
+                        val normalizedExtra = out.remove("extra")?.takeIf { it.isJsonArray }
                         converted.entrySet().forEach { (k, v) ->
                             when (k) {
                                 "extra" -> {
                                     val merged = JsonArray()
                                     v.takeIf { it.isJsonArray }?.asJsonArray?.forEach { merged.add(it) }
-                                    o.get("extra")?.takeIf { it.isJsonArray }?.asJsonArray?.forEach { merged.add(it) }
+                                    normalizedExtra?.asJsonArray?.forEach { merged.add(it) }
                                     if (merged.size() > 0) out.add("extra", merged)
                                 }
                                 "text" -> out.add("text", v)
-                                else -> if (!o.has(k)) out.add(k, v)
+                                else -> out.add(k, v)
                             }
                         }
+                        if (normalizedExtra != null && !out.has("extra")) out.add("extra", normalizedExtra)
                     }
                 }
                 out
@@ -1628,8 +1630,9 @@ object TextComponentHelper {
             val combinedText = expandedComponents.joinToString("") { it.content }
             return flattenJavaJsonExtras(
                 TextFormatter.convertToJavaJson(
-                    combinedText, mNHandling, mnCFEnabled, context, nbtSyntax = nbtSyntax,
-                    bedrockColorToRgb = bedrockColorToRgb, target = target, parseMarkers = false
+                    combinedText, mNHandling, mnCFEnabled, context, warnings = warnings,
+                    nbtSyntax = nbtSyntax, bedrockColorToRgb = bedrockColorToRgb,
+                    target = target, parseMarkers = false
                 )
             )
         }
@@ -2105,8 +2108,8 @@ object TextComponentHelper {
             // 所有组件都是无格式纯 TEXT 时才能安全合并；含 § 的 TEXT 要走格式状态机。
             val combinedText = expandedComponents.joinToString("") { it.content }
             return TextFormatter.convertToBedrockJson(
-                combinedText, mNHandling, mnCFEnabled, nbtSyntax = nbtSyntax,
-                target = target, parseMarkers = false
+                combinedText, mNHandling, mnCFEnabled, context = context, warnings = warnings,
+                nbtSyntax = nbtSyntax, target = target, parseMarkers = false
             )
         }
 
@@ -2973,7 +2976,10 @@ object TextComponentHelper {
      */
     fun parseWithItems(content: String, jsonMode: Boolean = false): List<WithItem> {
         val t = content.trim()
-        if (t.isEmpty()) return emptyList()
+        if (t.isEmpty()) {
+            // 纯文本 with 显式写了空白参数（例如 " "）时不能当“没有参数”吞掉
+            return if (!jsonMode && content.isNotEmpty()) listOf(WithItem(raw = content)) else emptyList()
+        }
         if (jsonMode) {
             try {
                 val el = JsonParser.parseString(t)
@@ -3123,7 +3129,7 @@ object TextComponentHelper {
         return sb.toString()
     }
 
-    /** 把 Java JSON 组件转成基岩 rawtext 项（with 对象形式）。样式字段暂未完全保留。 */
+    /** 把 Java JSON 组件转成基岩 rawtext 项（with 对象形式）。 */
     private fun jsonWithToBedrock(
         el: JsonElement,
         warnings: MutableList<String>?,
@@ -3134,77 +3140,140 @@ object TextComponentHelper {
             el.isJsonArray -> el.asJsonArray.forEach { jsonWithToBedrock(it, warnings, out) }
             el.isJsonObject -> {
                 val o = el.asJsonObject
-                val unsupportedStyle = listOf("font", "clickEvent", "hoverEvent", "insertion")
-                    .firstOrNull { o.has(it) }
-                if (unsupportedStyle != null) {
-                    warnings?.add("基岩 with 的嵌套组件样式未保留（$unsupportedStyle）")
+                // 兼容已经写成基岩 rawtext 对象的嵌套组件：保留原展开行为（多 rawtext 项）
+                val rawtext = o.get("rawtext")?.takeIf { it.isJsonArray }
+                if (rawtext != null) {
+                    jsonWithToBedrock(rawtext, warnings, out)
+                    o.get("extra")?.let { jsonWithToBedrock(it, warnings, out) }
+                    return
                 }
-                // 兼容已经写成基岩 rawtext 对象的嵌套组件。
-                o.get("rawtext")?.takeIf { it.isJsonArray }?.let {
-                    jsonWithToBedrock(it, warnings, out)
-                }
-                when {
-                    o.has("text") -> {
-                        val t = o.get("text")
-                        val style = bedrockStylePrefix(o, warnings)
-                        val body = if (t.isJsonPrimitive) t.asString else {
-                            warnings?.add("基岩 with 里的 text 不是字符串，已按 JSON 文本转换")
-                            t.toString()
-                        }
-                        val styled = if (style.isEmpty()) body else style + body + "§r"
-                        out.add(mapOf("text" to styled))
-                    }
-                    o.has("translate") -> {
-                        val style = bedrockStylePrefix(o, warnings)
-                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
-                        val keyEl = o.get("translate")
-                        val rawKey = if (keyEl.isJsonPrimitive) keyEl.asString else {
-                            warnings?.add("基岩 with 里的 translate 键不是字符串，已按 JSON 文本转换")
-                            keyEl.toString()
-                        }
-                        val key = if (rawKey == SIMPLE_TRANSLATE_KEY) rawKey else convertTranslateKeyToBedrock(rawKey)
-                        val m = mutableMapOf<String, Any>("translate" to key)
-                        o.get("with")?.let { m["with"] = bedrockWithValue(it, warnings) }
-                        out.add(m)
-                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
-                    }
-                    o.has("selector") -> {
-                        val style = bedrockStylePrefix(o, warnings)
-                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
-                        val selEl = o.get("selector")
-                        val sel = if (selEl.isJsonPrimitive) selEl.asString else {
-                            warnings?.add("基岩 with 里的 selector 不是字符串，已按 JSON 文本转换")
-                            selEl.toString()
-                        }
-                        out.add(mapOf("selector" to sel))
-                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
-                    }
-                    o.has("score") && o.get("score").isJsonObject -> {
-                        val style = bedrockStylePrefix(o, warnings)
-                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
-                        val sc = o.getAsJsonObject("score")
-                        out.add(
-                            mapOf(
-                                "score" to mapOf(
-                                    "name" to (sc.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: "*"),
-                                    "objective" to (sc.get("objective")?.takeIf { it.isJsonPrimitive }?.asString ?: "*")
-                                )
-                            )
-                        )
-                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
-                    }
-                    o.has("keybind") || o.has("nbt") || o.has("object") -> {
-                        warnings?.add("基岩 rawtext with 不支持 keybind/nbt/object 组件；该项已保留为空文本以维持参数序号")
-                        out.add(mapOf("text" to ""))
-                    }
-                    else -> if (!o.has("extra")) {
-                        warnings?.add("基岩 rawtext with 无法识别该组件；已保留为空文本以维持参数序号：$o")
-                        out.add(mapOf("text" to ""))
-                    }
-                }
-                o.get("extra")?.let { extra -> jsonWithToBedrock(extra, warnings, out) }
+                out.add(bedrockArgumentOf(o, warnings))
             }
         }
+    }
+
+    private fun bedrockArgumentOf(o: JsonObject, warnings: MutableList<String>?): Map<String, Any> {
+        val unsupportedStyle = listOf("font", "clickEvent", "hoverEvent", "insertion")
+            .firstOrNull { o.has(it) }
+        if (unsupportedStyle != null) {
+            warnings?.add("基岩 with 的嵌套组件样式未保留（$unsupportedStyle）")
+        }
+        fun extraWarnings() {
+            if (o.has("extra")) {
+                warnings?.add("基岩 with 的一个参数不能拆分 extra；样式/非文本 extra 已尽力并入同一参数")
+            }
+        }
+        fun textArgument(): Map<String, Any> {
+            if (o.has("extra")) extraWarnings()
+            val style = bedrockStylePrefix(o, warnings)
+            val body = buildString {
+                val main = o.get("text")
+                when {
+                    main == null -> Unit
+                    main.isJsonPrimitive -> append(main.asString)
+                    else -> {
+                        warnings?.add("基岩 with 里的 text 不是字符串，已按 JSON 文本转换")
+                        append(main.toString())
+                    }
+                }
+                append(appendExtraText(o.get("extra"), warnings, style))
+            }
+            val styled = if (style.isEmpty()) body else style + body + "§r"
+            return mapOf("text" to styled)
+        }
+        return when {
+            o.has("text") -> textArgument()
+            o.has("translate") -> {
+                val style = bedrockStylePrefix(o, warnings)
+                if (style.isNotEmpty()) warnings?.add("基岩 rawtext with 的 translate 参数无法保留样式（不拆分参数）")
+                if (o.has("extra")) {
+                    warnings?.add("基岩 rawtext with 的 translate 参数无法并入 extra，已忽略 extra")
+                }
+                val keyEl = o.get("translate")
+                val rawKey = if (keyEl.isJsonPrimitive) keyEl.asString else {
+                    warnings?.add("基岩 with 里的 translate 键不是字符串，已按 JSON 文本转换")
+                    keyEl.toString()
+                }
+                val key = if (rawKey == SIMPLE_TRANSLATE_KEY) rawKey else convertTranslateKeyToBedrock(rawKey)
+                val m = mutableMapOf<String, Any>("translate" to key)
+                o.get("with")?.let { m["with"] = bedrockWithValue(it, warnings) }
+                m
+            }
+            o.has("selector") -> {
+                val style = bedrockStylePrefix(o, warnings)
+                if (style.isNotEmpty()) warnings?.add("基岩 rawtext with 的 selector 参数无法保留样式（不拆分参数）")
+                if (o.has("extra")) {
+                    warnings?.add("基岩 rawtext with 的 selector 参数无法并入 extra，已忽略 extra")
+                }
+                val selEl = o.get("selector")
+                val sel = if (selEl.isJsonPrimitive) selEl.asString else {
+                    warnings?.add("基岩 with 里的 selector 不是字符串，已按 JSON 文本转换")
+                    selEl.toString()
+                }
+                mapOf("selector" to sel)
+            }
+            o.has("score") && o.get("score").isJsonObject -> {
+                val style = bedrockStylePrefix(o, warnings)
+                if (style.isNotEmpty()) warnings?.add("基岩 rawtext with 的 score 参数无法保留样式（不拆分参数）")
+                if (o.has("extra")) {
+                    warnings?.add("基岩 rawtext with 的 score 参数无法并入 extra，已忽略 extra")
+                }
+                val sc = o.getAsJsonObject("score")
+                mapOf(
+                    "score" to mapOf(
+                        "name" to (sc.get("name")?.takeIf { it.isJsonPrimitive }?.asString ?: "*"),
+                        "objective" to (sc.get("objective")?.takeIf { it.isJsonPrimitive }?.asString ?: "*")
+                    )
+                )
+            }
+            o.has("keybind") || o.has("nbt") || o.has("object") -> {
+                warnings?.add("基岩 rawtext with 不支持 keybind/nbt/object 组件；该项已保留为空文本以维持参数序号")
+                mapOf("text" to "")
+            }
+            o.has("extra") -> {
+                warnings?.add("基岩 rawtext with 无法识别宿主组件，已按 extra 文本近似")
+                mapOf("text" to appendExtraText(o.get("extra"), warnings, "").let { if (it.isEmpty()) "" else it + "§r" })
+            }
+            else -> {
+                warnings?.add("基岩 rawtext with 无法识别该组件；已保留为空文本以维持参数序号：$o")
+                mapOf("text" to "")
+            }
+        }
+    }
+
+    private fun appendExtraText(
+        extraEl: JsonElement?,
+        warnings: MutableList<String>?,
+        parentStyle: String
+    ): String {
+        val arr = extraEl?.takeIf { it.isJsonArray }?.asJsonArray ?: return ""
+        val sb = StringBuilder()
+        for (e in arr) {
+            when {
+                e.isJsonPrimitive -> sb.append(e.asString)
+                e.isJsonObject -> {
+                    val eo = e.asJsonObject
+                    val style = bedrockStylePrefix(eo, warnings)
+                    val main = eo.get("text")
+                    if (main != null && main.isJsonPrimitive) {
+                        if (style.isNotEmpty()) sb.append(style)
+                        sb.append(main.asString)
+                        sb.append(appendExtraText(eo.get("extra"), warnings, parentStyle + style))
+                        if (style.isNotEmpty()) {
+                            // extra 的样式重置后要恢复父样式，否则后面的同级文本会丢掉外层颜色/格式
+                            sb.append("§r")
+                            sb.append(parentStyle)
+                        }
+                    } else if (eo.has("extra")) {
+                        sb.append(appendExtraText(eo.get("extra"), warnings, parentStyle + style))
+                    } else {
+                        warnings?.add("基岩 with 的 extra 含非文本组件，无法并入同一参数，已省略")
+                    }
+                }
+                else -> warnings?.add("基岩 with 的 extra 含非文本项，已省略")
+            }
+        }
+        return sb.toString()
     }
 
     private fun bedrockWithValue(el: JsonElement, warnings: MutableList<String>?): Any {

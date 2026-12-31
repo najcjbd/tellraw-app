@@ -3062,11 +3062,11 @@ class SelectorConverterTest {
 
     @Test
     fun testBoundaryTests_2() {
-        // quantity 范围：..5.6 → 6（四舍五入）
+        // quantity 范围：..5.6，Java 整数 count 最大可取 5（向下取整，不能超过上限）
         val bedrockSelector = "@a[hasitem={item=diamond,quantity=..5.6}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含count:6（5.6四舍五入）", conversion.javaSelector.contains("count:6"))
-        assertFalse("不应包含count:5", conversion.javaSelector.contains("count:5"))
+        assertTrue("应包含count:5（上限向下取整）", conversion.javaSelector.contains("count:5"))
+        assertFalse("不应包含count:6", conversion.javaSelector.contains("count:6"))
         // 验证提醒信息
         assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
     }
@@ -3084,40 +3084,44 @@ class SelectorConverterTest {
 
     @Test
     fun testBoundaryTests_4() {
-        // quantity 范围：0.4.. → 0（0.4四舍五入）
+        // quantity 范围：0.4..，Java 整数 count 至少为 1（向上取整）
         val bedrockSelector = "@a[hasitem={item=diamond,quantity=0.4..}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含count:0（0.4四舍五入）", conversion.javaSelector.contains("count:0"))
+        assertTrue("应包含count:1（下限向上取整）", conversion.javaSelector.contains("count:1"))
+        assertFalse("不应包含count:0", conversion.javaSelector.contains("count:0"))
         // 验证提醒信息
         assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
     }
 
     @Test
     fun testBoundaryTests_5() {
-        // quantity 范围：..0.5 → 1（0.5四舍五入）
+        // quantity 范围：..0.5，上限向下取整为 0，无法生成合法 count
         val bedrockSelector = "@a[hasitem={item=diamond,quantity=..0.5}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含count:1（0.5四舍五入）", conversion.javaSelector.contains("count:1"))
+        assertFalse("不应生成count:0", conversion.javaSelector.contains("count:0"))
+        assertFalse("不应生成count:1", conversion.javaSelector.contains("count:1"))
         // 验证提醒信息
         assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
     }
 
     @Test
     fun testBoundaryTests_6() {
-        // slot 范围：0.4.. → 0（四舍五入）
+        // slot 范围：0.4..，槽位至少为 1（向上取整）
         val bedrockSelector = "@a[hasitem={item=diamond,location=slot.hotbar,slot=0.4..}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含Slot:0b（0.4四舍五入）", conversion.javaSelector.contains("Slot:0b"))
+        assertTrue("应包含Slot:1b（下限向上取整）", conversion.javaSelector.contains("Slot:1b"))
+        assertFalse("不应包含Slot:0b", conversion.javaSelector.contains("Slot:0b"))
         // 验证提醒信息
         assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
     }
 
     @Test
     fun testBoundaryTests_7() {
-        // slot 范围：..8.6 → 9（四舍五入）
+        // slot 范围：..8.6，上限向下取整为 8（快捷栏最大合法槽位）
         val bedrockSelector = "@a[hasitem={item=diamond,location=slot.hotbar,slot=..8.6}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含Slot:9b（8.6四舍五入）", conversion.javaSelector.contains("Slot:9b"))
+        assertTrue("应包含Slot:8b（上限向下取整）", conversion.javaSelector.contains("Slot:8b"))
+        assertFalse("不应包含Slot:9b", conversion.javaSelector.contains("Slot:9b"))
         // 验证提醒信息
         assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
     }
@@ -3134,12 +3138,11 @@ class SelectorConverterTest {
 
     @Test
     fun testBoundaryTests_9() {
-        // slot 范围：9.2..12.7 → 11（中间值，(9.2+12.7)/2=10.95四舍五入）
+        // slot 范围：9.2..12.7，超出快捷栏合法范围 0..8，应移除条件并提醒
         val bedrockSelector = "@a[hasitem={item=diamond,location=slot.hotbar,slot=9.2..12.7}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含Slot:11b（中间值10.95四舍五入）", conversion.javaSelector.contains("Slot:11b"))
-        // 验证提醒信息
-        assertTrue("应包含提醒信息", conversion.javaReminders.isNotEmpty())
+        assertFalse("不应生成越界Slot", conversion.javaSelector.contains("Slot:"))
+        assertTrue("应包含越界提醒", conversion.javaReminders.any { it.contains("无效") || it.contains("越界") })
     }
 
     @Test
@@ -3194,10 +3197,11 @@ class SelectorConverterTest {
 
     @Test
     fun testBoundaryTests_14() {
-        // 验证极端小数值四舍五入
+        // 极端小下限向上取整为 1
         val bedrockSelector = "@a[hasitem={item=diamond,quantity=0.1..}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        assertTrue("应包含count:0（0.1四舍五入）", conversion.javaSelector.contains("count:0"))
+        assertTrue("应包含count:1（下限向上取整）", conversion.javaSelector.contains("count:1"))
+        assertFalse("不应包含count:0", conversion.javaSelector.contains("count:0"))
     }
 
     @Test
@@ -3229,11 +3233,11 @@ class SelectorConverterTest {
 
     @Test
     fun testBoundaryTests_18() {
-        // 验证超大槽位范围处理
+        // 超大槽位范围超出快捷栏合法范围 0..8，应移除条件并提醒
         val bedrockSelector = "@a[hasitem={item=diamond,location=slot.hotbar,slot=50.2..100.8}]"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
-        // 中间值 = (50.2+100.8)/2 = 75.5，四舍五入为76
-        assertTrue("应包含Slot:76b（中间值75.5四舍五入）", conversion.javaSelector.contains("Slot:76b"))
+        assertFalse("不应生成越界Slot", conversion.javaSelector.contains("Slot:"))
+        assertTrue("应包含越界提醒", conversion.javaReminders.any { it.contains("无效") || it.contains("越界") })
     }
 
     @Test

@@ -63,7 +63,16 @@ internal object ExecCondSupport {
             if (legacyCount) "Count:${VersionDiff.modernValueToLegacy("count", it.toString()) ?: "${it}b"}"
             else "count:$it"
         }
-        val idPart = if (cnt == null) "id:\"$id\"" else "id:\"$id\",$cnt"
+        val damage = h.data?.trim()?.takeIf { it.isNotEmpty() }?.let {
+            val n = it.toIntOrNull() ?: return null
+            if (n <= 0) null
+            else if (legacyCount) "tag:{Damage:$n}" else "components:{\"minecraft:damage\":$n}"
+        }
+        val idPart = buildString {
+            append("id:\"$id\"")
+            if (cnt != null) append(",$cnt")
+            if (damage != null) append(",$damage")
+        }
         if (h.location == null) {
             return if (h.slot == null) "{Inventory:[{$idPart}]}" else null
         }
@@ -73,8 +82,11 @@ internal object ExecCondSupport {
         // nbt 列表匹配不区分槽位（1.20.4 实机验证），只能近似。
         val legacyMob = legacyCount && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY
         return when (h.location) {
-            "slot.weapon.mainhand" ->
-                if (legacyMob) "{HandItems:[{$idPart}]}" else "{SelectedItem:{$idPart}}"
+            "slot.weapon.mainhand" -> when {
+                legacyMob -> "{HandItems:[{$idPart}]}"
+                entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> "{equipment:{mainhand:{$idPart}}}"
+                else -> "{SelectedItem:{$idPart}}"
+            }
             "slot.weapon.offhand" -> when {
                 legacyMob -> "{HandItems:[{$idPart}]}"
                 legacySlots -> invSlot(-106)
@@ -124,20 +136,24 @@ internal object ExecCondSupport {
     fun rewriteLegacyTag(text: String): Pair<String, Boolean> {
         var out = text
         var changed = false
+        var searchFrom = 0
         while (true) {
-            val start = VersionDiff.findLegacyTagStart(out) ?: break
+            val start = VersionDiff.findLegacyTagStart(out, searchFrom) ?: break
             val open = out.indexOf('{', start)
             if (open < 0) break
             val end = matchBrace(out, open) ?: break
             val body = out.substring(open + 1, end)
             val replacement = VersionDiff.legacyTagBodyToComponents(body)
-            out = if (replacement.isEmpty()) {
+            if (replacement.isEmpty()) {
                 // 整个 tag 被去掉了（例如 Unbreakable:0b）-> 顺手清掉它前面/后面多余的逗号
                 val before = out.substring(0, start).trimEnd().removeSuffix(",")
                 val after = out.substring(end + 1).trimStart().removePrefix(",")
-                before + after
+                out = before + after
+                searchFrom = start
             } else {
-                out.substring(0, start) + replacement + out.substring(end + 1)
+                out = out.substring(0, start) + replacement + out.substring(end + 1)
+                // 跳过刚生成的内容，避免把 custom_data 里原有的 tag:{...} 再改一次
+                searchFrom = start + replacement.length
             }
             changed = true
         }
@@ -161,10 +177,11 @@ internal object ExecCondSupport {
     fun rewriteModernComponents(text: String): ModernRewrite {
         var out = text
         var changed = false
+        var searchFrom = 0
         val unshaped = mutableListOf<String>()
         val unmappable = mutableListOf<String>()
         while (true) {
-            val start = VersionDiff.findModernComponentsStart(out) ?: break
+            val start = VersionDiff.findModernComponentsStart(out, searchFrom) ?: break
             val open = out.indexOf('{', start)
             if (open < 0) break
             val end = matchBrace(out, open) ?: break
@@ -173,12 +190,14 @@ internal object ExecCondSupport {
             unshaped.addAll(r.second)
             unmappable.addAll(r.third)
             val replacement = if (r.first.isEmpty()) "" else "tag:{${r.first}}"
-            out = if (replacement.isEmpty()) {
+            if (replacement.isEmpty()) {
                 val before = out.substring(0, start).trimEnd().removeSuffix(",")
                 val after = out.substring(end + 1).trimStart().removePrefix(",")
-                before + after
+                out = before + after
+                searchFrom = start
             } else {
-                out.substring(0, start) + replacement + out.substring(end + 1)
+                out = out.substring(0, start) + replacement + out.substring(end + 1)
+                searchFrom = start + replacement.length
             }
             changed = true
         }

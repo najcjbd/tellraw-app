@@ -227,6 +227,20 @@ class SelectorEvaluatorAuditTest {
     }
 
     @Test
+    fun zeroLimitIsInvalidInJava() {
+        val z = GridEntity("z", "minecraft:zombie")
+        val r = eval("@e[limit=0]", listOf(z))
+        assertTrue(r.matched.isEmpty())
+        assertTrue(r.notes.any { it.contains("正整数") })
+    }
+
+    @Test
+    fun predicateIDsMatchWithOrWithoutNamespaceOnEitherSide() {
+        val p = GridEntity("p", "minecraft:player", predicates = setOf("is_sneaking"))
+        assertEquals(listOf("p"), eval("@a[predicate=minecraft:is_sneaking]", listOf(p)).matched.map { it.uid })
+    }
+
+    @Test
     fun javaBoatVariantsAreNotEquivalentTypes() {
         val oak = GridEntity("o", "minecraft:oak_boat")
         val spruce = GridEntity("s", "minecraft:spruce_boat")
@@ -237,4 +251,23 @@ class SelectorEvaluatorAuditTest {
     }
 
     private fun steve5() = GridEntity("p", "minecraft:player")
+
+    @Test
+    fun relativeCoordinatesAreParsedOnceForAllCandidates() {
+        val e1 = GridEntity("e1", "minecraft:zombie", x = 15.0, y = -60.0, z = 0.0)
+        val e2 = GridEntity("e2", "minecraft:zombie", x = 0.0, y = -60.0, z = 0.0)
+        val r = SelectorEvaluator.evaluate(
+            "@e[x=~10,distance=..10]", listOf(e1, e2),
+            origin = Triple(0.0, -60.0, 0.0)
+        )
+        assertEquals(listOf("e1", "e2"), r.matched.map { it.uid }.sorted())
+    }
+
+    @Test
+    fun nameParameterAcceptsJsonTextComponent() {
+        val p = GridEntity("p", "minecraft:player", name = "Steve")
+        val r = SelectorEvaluator.evaluate("@a[name={\"text\":\"Steve\"}]", listOf(p))
+        assertEquals(listOf("p"), r.matched.map { it.uid })
+    }
+
 }

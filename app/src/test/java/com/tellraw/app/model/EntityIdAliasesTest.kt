@@ -135,4 +135,11 @@ class EntityIdAliasesTest {
         assertEquals(EntityRegistry.Category.HOSTILE, EntityRegistry.categoryOf("minecraft:zombie_pigman"))
         assertTrue(EntityFamilies.familiesOf("minecraft:zombie_pigman").isNotEmpty())
     }
+
+    @Test
+    fun sameEditionRenamePairsAreNotMixedEditionWarnings() {
+        assertNull(EntityIdAliases.detectMixedEditionIds("@e[type=minecraft:snowman,type=minecraft:snow_golem]"))
+        assertNull(EntityIdAliases.detectMixedEditionIds("@e[type=minecraft:villager,type=minecraft:villager_v2]"))
+    }
+
 }

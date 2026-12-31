@@ -41,4 +41,17 @@ class VersionSpecTest {
         assertFalse(VersionSpec.parse("1.20.4")!!.atLeast(1, 20, 5))
         assertTrue(VersionSpec.parse("26.3")!! >= VersionSpec.parse("26.2")!!)
     }
+
+    @Test fun rejectsSignedNumberComponents() {
+        assertNull(VersionSpec.parse("1.-21"))
+        assertNull(VersionSpec.parse("1.+21"))
+    }
+
+    @Test fun compareToIsConsistentAcrossEditions() {
+        val j = VersionSpec(J, listOf(1, 21, 5))
+        val b = VersionSpec(B, listOf(1, 21, 5))
+        assertNotEquals(0, j.compareTo(b))
+        assertNotEquals(0, b.compareTo(j))
+    }
+
 }

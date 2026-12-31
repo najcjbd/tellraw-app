@@ -18,21 +18,21 @@ object SelectorEntityKind {
         val base = s.substringBefore('[').trim()
         val paramsPart = if ('[' in s && s.endsWith("]")) s.substringAfter('[').dropLast(1) else ""
 
-        // 基选择器本身就限定了玩家
+        // 基选择器本身限定了玩家；@r 例外：基岩 @r 允许带 type=（如 @r[type=zombie]）
         when (base) {
-            "@a", "@p", "@r" -> return Kind.PLAYER_ONLY
-            "@e", "@s", "@n" -> Unit   // 看 type=
+            "@a", "@p" -> return Kind.PLAYER_ONLY
+            "@r", "@e", "@s", "@n" -> Unit   // 看 type=
             else -> return Kind.AMBIGUOUS
         }
 
-        if (paramsPart.isBlank()) return Kind.AMBIGUOUS
+        if (paramsPart.isBlank()) return if (base == "@r") Kind.PLAYER_ONLY else Kind.AMBIGUOUS
 
         val types = ExecCondSupport.splitTopLevel(paramsPart, ',')
             .map { it.trim() }
             .filter { it.startsWith("type=") }
             .map { it.substringAfter("type=").trim() }
 
-        if (types.isEmpty()) return Kind.AMBIGUOUS
+        if (types.isEmpty()) return if (base == "@r") Kind.PLAYER_ONLY else Kind.AMBIGUOUS
         if (types.size > 1) return Kind.AMBIGUOUS   // 多值 type（或/与）无法简单断定
 
         val t = types[0].removeSurrounding("\"").removeSurrounding("'")

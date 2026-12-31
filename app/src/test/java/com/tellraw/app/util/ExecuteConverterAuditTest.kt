@@ -804,4 +804,15 @@ class ExecuteConverterAuditTest {
         assertTrue(out3, out3.contains("item=mace"))
         assertTrue(reminders3.toString(), reminders3.any { it.contains("mace") && it.contains("尚未加入") })
     }
+
+    @Test
+    fun bedrockEntityConditionHasitemMergesKeptSelectorParamsIntoSameTarget() {
+        val (out, _) = conv(
+            "execute if entity @e[type=zombie,hasitem={item=diamond,location=slot.hotbar,slot=0}] run say hi"
+        )
+        val text = out.orEmpty()
+        assertTrue(text, text.contains("if items entity @e[type=zombie] hotbar.0 minecraft:diamond"))
+        assertFalse("不能拆成两个独立 @e 条件", text.contains("if entity @e[type=zombie] if items"))
+    }
+
 }

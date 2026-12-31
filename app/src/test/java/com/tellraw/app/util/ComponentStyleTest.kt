@@ -405,14 +405,17 @@ class ComponentStyleTest {
     }
 
     @Test
-    fun bedrockNestedWithStyleKeepsFormattingCodes() {
+    fun bedrockNestedWithTranslateStyleWarnsWithoutShiftingArgs() {
         val comps = CommandInputParser.parse(
             """[{"translate":"a","with":[{"translate":"b","color":"red","bold":true}]}]"""
         )!!.components
         val warnings = mutableListOf<String>()
         val bedrock = TextComponentHelper.convertToBedrockJson(comps, warnings = warnings)
-        assertTrue(bedrock, bedrock.contains("§c§l"))
-        assertTrue(bedrock, bedrock.contains("§r"))
-        assertFalse(warnings.toString(), warnings.any { it.contains("translate 组件样式未保留") })
+        // 基岩 with.rawtext 的每个元素是一个参数；不能为保留颜色把 1 个参数拆成 3 个（会错位 %1/%2）
+        val root = com.google.gson.JsonParser.parseString(bedrock).asJsonObject
+        val translateObj = root.getAsJsonArray("rawtext")[0].asJsonObject
+        val with = translateObj.getAsJsonObject("with").getAsJsonArray("rawtext")
+        assertEquals(1, with.size())
+        assertTrue(warnings.toString(), warnings.any { it.contains("translate 参数无法保留样式") })
     }
 }

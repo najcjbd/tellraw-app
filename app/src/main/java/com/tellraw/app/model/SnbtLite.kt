@@ -24,6 +24,7 @@ object SnbtLite {
         val p = Parser(text.trim())
         return try {
             val v = p.value() as? Value.Compound ?: return null
+            p.expectEnd()
             v.map
         } catch (e: Exception) {
             null
@@ -32,7 +33,10 @@ object SnbtLite {
 
     /** 解析任意 SNBT 值（compound/list/标量）；失败返回 null。 */
     fun parseValue(text: String): Value? = try {
-        Parser(text.trim()).value()
+        val p = Parser(text.trim())
+        val v = p.value()
+        p.expectEnd()
+        v
     } catch (e: Exception) {
         null
     }
@@ -58,7 +62,8 @@ object SnbtLite {
     /** 物品栏/装备等容器内的 id 是物品 ID，不能套用实体 ID 别名。 */
     private val ITEM_CONTAINER_KEYS = setOf(
         "Inventory", "EnderItems", "Items", "SelectedItem", "equipment",
-        "Item", "items", "container", "contents", "ChargedProjectiles", "book"
+        "HandItems", "ArmorItems", "Equipment",
+        "Item", "item", "items", "container", "contents", "ChargedProjectiles", "book"
     )
 
     private fun matches(query: Value, actual: Value, itemContext: Boolean): Boolean {
@@ -208,7 +213,7 @@ object SnbtLite {
 
         private fun bare(): Value {
             val start = i
-            while (i < s.length && s[i] !in charArrayOf(',', '}', ']', ':')) i++
+            while (i < s.length && !s[i].isWhitespace() && s[i] !in charArrayOf(',', '}', ']', ':')) i++
             val token = s.substring(start, i).trim()
             if (token.isEmpty()) throw IllegalArgumentException("empty")
             return when {
@@ -252,6 +257,11 @@ object SnbtLite {
             ws()
             if (i >= s.length || s[i] != c) throw IllegalArgumentException("expected $c")
             i++
+        }
+
+        fun expectEnd() {
+            ws()
+            if (i != s.length) throw IllegalArgumentException("trailing input")
         }
 
         private fun peek(): Char = if (i < s.length) s[i] else '\u0000'

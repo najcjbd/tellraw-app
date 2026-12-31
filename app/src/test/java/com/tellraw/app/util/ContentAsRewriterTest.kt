@@ -23,15 +23,17 @@ class ContentAsRewriterTest {
         assertEquals("@p", r.targetSelector)
         assertEquals(
             listOf(
-                "at", "@s", "as", "@a",
+                "at", "@s", "as", "@a[tag=6]",
                 "if", "score", "@s", "l", "matches", "-2147483648..2147483647",
                 "unless", "score", "@s", "l", "matches", "5"
             ),
             r.extraTokens
         )
+        assertTrue(r.notes.joinToString(), r.notes.any { it.contains("只有部分内容选择器") })
         val rewritten = TextComponentHelper.parseTextComponents(r.message)
         assertEquals("@s[tag=6]", rewritten[0].content)
-        assertEquals("@s[tag=7]", rewritten[2].content)
+        // 两个内容选择器的正向参数不同（tag=6 / tag=7），不能共用同一个 as；第二个保持原样并提醒
+        assertEquals("@a[scores={l=!5},tag=7]", rewritten[2].content)
     }
 
     @Test

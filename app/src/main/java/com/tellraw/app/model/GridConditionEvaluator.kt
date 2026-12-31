@@ -187,7 +187,12 @@ object GridConditionEvaluator {
                         ok = true
                         neutral = true
                     } else {
-                        ok = entity.predicates.any { it == id }
+                        fun predNorm(v: String): String {
+                            val s = v.trim().removeSurrounding("\"")
+                            return if (s.contains(':')) s else "minecraft:$s"
+                        }
+                        val want = predNorm(id)
+                        ok = entity.predicates.any { predNorm(it) == want }
                         consumed = 3
                     }
                     }
@@ -232,7 +237,7 @@ object GridConditionEvaluator {
                         neutral = true
                         consumed = conditionSpan(tokens, i + 1)
                     } else if (name == "block") {
-                        val p = readPos(tokens, i + 2, origin, notes, yaw, pitch, anchorEyes)
+                        val p = readPos(tokens, i + 2, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity))
                         val want = tokens.getOrNull(i + 5)
                         if (p == null || want == null) {
                             notes.add("block 条件参数不完整，已忽略")
@@ -279,22 +284,47 @@ object GridConditionEvaluator {
                                     )
                                     return normBlock(r ?: raw)
                                 }
-                                ok = actual != null &&
-                                    normBlockForTarget(actual.id) == normBlockForTarget(wantBlock)
+                                val hasStates = wantBlock.contains('[')
+                                val baseWant = wantBlock.substringBefore('[')
+                                if (baseWant.startsWith("#")) {
+                                    notes.add("block 条件的 #方块标签未建模，未参与筛选")
+                                    ok = true
+                                    neutral = true
+                                } else {
+                                    // baseWant 已经按目标版本改写过一次，不能再次改写（会沿重命名链多退一步）
+                                    val idMatch = actual != null &&
+                                        normBlockForTarget(actual.id) == normBlock(baseWant)
+                                    if (idMatch && hasStates) {
+                                        notes.add("block 条件的方块状态部分 $wantBlock 未建模，按方块 ID 近似（未参与状态筛选）")
+                                        ok = true
+                                        neutral = true
+                                    } else {
+                                        ok = idMatch
+                                    }
+                                }
                             }
                             consumed = 6
                         }
                     } else {
-                        val a = readPos(tokens, i + 2, origin, notes, yaw, pitch, anchorEyes)
-                        val b = readPos(tokens, i + 5, origin, notes, yaw, pitch, anchorEyes)
-                        val dest = readPos(tokens, i + 8, origin, notes, yaw, pitch, anchorEyes)
+                        val a = readPos(tokens, i + 2, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity))
+                        val b = readPos(tokens, i + 5, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity))
+                        val dest = readPos(tokens, i + 8, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity))
                         val mode = tokens.getOrNull(i + 11)
                         if (a == null || b == null || dest == null || mode == null) {
                             notes.add("blocks 条件参数不完整，已忽略")
                             ok = true
                             neutral = true
                         } else {
-                            ok = compareRegions(world, a, b, dest, mode, notes)
+                            val volume = (kotlin.math.abs(b.first - a.first) + 1L) *
+                                (kotlin.math.abs(b.second - a.second) + 1L) *
+                                (kotlin.math.abs(b.third - a.third) + 1L)
+                            if (volume > 4096) {
+                                notes.add("blocks 区域体积 $volume 过大（上限 4096），该条件未参与筛选")
+                                ok = true
+                                neutral = true
+                            } else {
+                                ok = compareRegions(world, a, b, dest, mode, notes)
+                            }
                             consumed = 12
                         }
                     }
@@ -524,10 +554,7 @@ object GridConditionEvaluator {
                 }
                 "anchored" -> {
                     val a = tokens.getOrNull(i + 1)
-                    if (a == "eyes") {
-                        notes.add("anchored eyes：按脚部 +1.62 近似眼睛高度")
-                        origin = origin.copy(second = origin.second + 1.62)
-                    }
+                    if (a == "eyes") notes.add("anchored eyes 只影响局部坐标/朝向，不改变执行位置")
                     i += 2
                 }
                 "rotated", "facing", "align", "on" -> {
@@ -576,6 +603,12 @@ object GridConditionEvaluator {
                 notes.add("items 谓词不支持在物品 ID 前取反（Java 用 *[!测试项]）；该条件未参与筛选")
                 return CondEval(true, 6, neutral = true)
             }
+            if (slots.trim().startsWith("{") && versionTarget != null &&
+                !FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_ITEMS_SLOT_SOURCE, versionTarget)
+            ) {
+                notes.add("items 的自定义 SNBT 槽位源需要 Java 26.3；目标版本不支持，未参与筛选")
+                return CondEval(true, 6, neutral = true)
+            }
             val slotMatcher = slotSourceMatcher(slots, notes)
             if (slotMatcher == null) {
                 notes.add("items 条件的槽位源 $slots 未建模，已按未参与筛选处理")
@@ -593,7 +626,7 @@ object GridConditionEvaluator {
             return CondEval(ok, 6, neutral = neutral)
         }
         if (source == "block") {
-            val pos = readPos(tokens, i + 3, origin, notes, yaw, pitch, anchorEyes) ?: return null
+            val pos = readPos(tokens, i + 3, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity)) ?: return null
             val slots = tokens.getOrNull(i + 6) ?: return null
             val predicate = tokens.getOrNull(i + 7) ?: return null
             if (predicate.trim().startsWith("!")) {
@@ -603,6 +636,12 @@ object GridConditionEvaluator {
             val block = world.blocks[posKey(pos)]
             if (block == null) {
                 notes.add("方块表里没有 ${posKey(pos)} 的容器数据，items 条件未参与筛选")
+                return CondEval(true, 8, neutral = true)
+            }
+            if (slots.trim().startsWith("{") && versionTarget != null &&
+                !FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_ITEMS_SLOT_SOURCE, versionTarget)
+            ) {
+                notes.add("items 的自定义 SNBT 槽位源需要 Java 26.3；目标版本不支持，未参与筛选")
                 return CondEval(true, 8, neutral = true)
             }
             val slotMatcher = slotSourceMatcher(slots, notes)
@@ -648,7 +687,7 @@ object GridConditionEvaluator {
             return CondEval(ok, 5)
         }
         if (source == "block") {
-            val pos = readPos(tokens, i + 3, origin, notes, yaw, pitch, anchorEyes) ?: return null
+            val pos = readPos(tokens, i + 3, origin, notes, yaw, pitch, anchorEyes, eyeHeight(entity)) ?: return null
             val slots = tokens.getOrNull(i + 6) ?: return null
             val block = world.blocks[posKey(pos)]
             if (block == null) {
@@ -804,7 +843,8 @@ object GridConditionEvaluator {
                 return true to true
             }
         }
-        val wantId = if (idRaw == "*" || idRaw.isEmpty()) null else normalizeForTarget(idRaw)
+        // idRaw 已按目标版本改写过一次；这里只做命名空间归一，不能再次应用重命名链
+        val wantId = if (idRaw == "*" || idRaw.isEmpty()) null else normBlock(idRaw)
 
         // 测试项：`,` 是 AND（外层），`|` 是 OR（内层，优先级高）
         val groups = if (bracket.isBlank()) emptyList()
@@ -1297,7 +1337,8 @@ object GridConditionEvaluator {
         notes: MutableList<String>,
         yaw: Double = 0.0,
         pitch: Double = 0.0,
-        anchorEyes: Boolean = false
+        anchorEyes: Boolean = false,
+        eyeY: Double = 1.62
     ): Triple<Int, Int, Int>? {
         val x = tokens.getOrNull(start) ?: return null
         val y = tokens.getOrNull(start + 1) ?: return null
@@ -1308,7 +1349,7 @@ object GridConditionEvaluator {
             val forward = z.trim().removePrefix("^").toDoubleOrNull() ?: 0.0
             val yawRad = Math.toRadians(yaw)
             val pitchRad = Math.toRadians(pitch)
-            val baseY = origin.second + if (anchorEyes) 1.62 else 0.0
+            val baseY = origin.second + if (anchorEyes) eyeY else 0.0
             val fx = -sin(yawRad) * cos(pitchRad)
             val fy = -sin(pitchRad)
             val fz = cos(yawRad) * cos(pitchRad)
@@ -1334,6 +1375,9 @@ object GridConditionEvaluator {
         }
         return Triple(c(x, origin.first), c(y, origin.second), c(z, origin.third))
     }
+
+    private fun eyeHeight(e: GridEntity): Double =
+        if (e.isPlayer) 1.62 else e.hitboxHeight * 0.85
 
     private fun compareRegions(
         world: GridWorld,

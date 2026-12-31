@@ -226,7 +226,12 @@ object ConditionalRawtextConverter {
         target: VersionSpec?,
         warnings: MutableList<String>?
     ): String = earlier.mapNotNull { params ->
-        if (params.contains("=!") || params.contains("quantity=0")) {
+        val unsupported = params.contains("quantity=0") || ExecCondSupport.splitTopLevel(params, ',').any { part ->
+            val eq = part.indexOf('=')
+            eq > 0 && part.substring(0, eq).trim() == "scores" &&
+                part.substring(eq + 1).contains("=!")
+        }
+        if (unsupported) {
             warnings?.add("Java 选择器无法精确表达反选条件「$params」，该排除已省略")
             return@mapNotNull null
         }

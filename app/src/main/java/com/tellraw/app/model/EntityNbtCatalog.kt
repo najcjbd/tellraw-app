@@ -353,7 +353,7 @@ object EntityNbtCatalog {
             s("Time", "Time", KnownNbt.Kind.INT, ""),
         ),
         "minecraft:fireball" to listOf(
-            s("ExplosionPower", "ExplosionPower", KnownNbt.Kind.BOOL, ""),
+            s("ExplosionPower", "ExplosionPower", KnownNbt.Kind.BYTE, ""),
             s("HasBeenShot", "HasBeenShot", KnownNbt.Kind.BOOL, ""),
             s("acceleration_power", "acceleration_power", KnownNbt.Kind.FLOAT, ""),
         ),
@@ -393,7 +393,7 @@ object EntityNbtCatalog {
         "minecraft:ghast" to listOf(
             s("attributes", "属性 attributes（列表）", KnownNbt.Kind.LIST, ""),
             s("CanPickUpLoot", "CanPickUpLoot", KnownNbt.Kind.BOOL, ""),
-            s("ExplosionPower", "ExplosionPower", KnownNbt.Kind.BOOL, ""),
+            s("ExplosionPower", "ExplosionPower", KnownNbt.Kind.BYTE, ""),
             s("LeftHanded", "LeftHanded", KnownNbt.Kind.BOOL, ""),
         ),
         "minecraft:giant" to listOf(
@@ -402,10 +402,10 @@ object EntityNbtCatalog {
             s("LeftHanded", "LeftHanded", KnownNbt.Kind.BOOL, ""),
         ),
         "minecraft:glow_item_frame" to listOf(
-            s("Facing", "Facing", KnownNbt.Kind.BOOL, ""),
+            s("Facing", "Facing", KnownNbt.Kind.BYTE, ""),
             s("Fixed", "Fixed", KnownNbt.Kind.BOOL, ""),
             s("ItemDropChance", "ItemDropChance", KnownNbt.Kind.FLOAT, ""),
-            s("ItemRotation", "ItemRotation", KnownNbt.Kind.BOOL, ""),
+            s("ItemRotation", "ItemRotation", KnownNbt.Kind.BYTE, ""),
         ),
         "minecraft:glow_squid" to listOf(
             s("AgeLocked", "锁定年龄 AgeLocked", KnownNbt.Kind.BOOL, ""),
@@ -523,10 +523,10 @@ object EntityNbtCatalog {
             s("width", "width", KnownNbt.Kind.FLOAT, ""),
         ),
         "minecraft:item_frame" to listOf(
-            s("Facing", "Facing", KnownNbt.Kind.BOOL, ""),
+            s("Facing", "Facing", KnownNbt.Kind.BYTE, ""),
             s("Fixed", "Fixed", KnownNbt.Kind.BOOL, ""),
             s("ItemDropChance", "ItemDropChance", KnownNbt.Kind.FLOAT, ""),
-            s("ItemRotation", "ItemRotation", KnownNbt.Kind.BOOL, ""),
+            s("ItemRotation", "ItemRotation", KnownNbt.Kind.BYTE, ""),
         ),
         "minecraft:jungle_chest_boat" to listOf(
             s("Items", "物品栏 Items（列表）", KnownNbt.Kind.LIST, ""),
@@ -625,7 +625,7 @@ object EntityNbtCatalog {
         ),
         "minecraft:painting" to listOf(
             s("variant", "外观变种 variant", KnownNbt.Kind.STRING, ""),
-            s("facing", "facing", KnownNbt.Kind.BOOL, ""),
+            s("facing", "facing", KnownNbt.Kind.BYTE, ""),
         ),
         "minecraft:pale_oak_chest_boat" to listOf(
             s("Items", "物品栏 Items（列表）", KnownNbt.Kind.LIST, ""),
@@ -765,7 +765,7 @@ object EntityNbtCatalog {
             s("AttachFace", "AttachFace", KnownNbt.Kind.BYTE, ""),
             s("CanPickUpLoot", "CanPickUpLoot", KnownNbt.Kind.BOOL, ""),
             s("LeftHanded", "LeftHanded", KnownNbt.Kind.BOOL, ""),
-            s("Peek", "Peek", KnownNbt.Kind.BOOL, ""),
+            s("Peek", "Peek", KnownNbt.Kind.BYTE, ""),
         ),
         "minecraft:shulker_bullet" to listOf(
             s("HasBeenShot", "HasBeenShot", KnownNbt.Kind.BOOL, ""),

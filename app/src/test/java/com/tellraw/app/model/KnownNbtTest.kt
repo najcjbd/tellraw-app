@@ -134,4 +134,16 @@ class KnownNbtTest {
         assertTrue(merged, merged.contains("SomeModData:{x:1.0f,flag:1b}"))
         assertTrue(merged, merged.contains("Health:30.0f"))
     }
+
+    @Test fun correctedEntityNbtKinds() {
+        val fireball = KnownNbt.specsFor("minecraft:fireball").first { it.key == "ExplosionPower" }
+        assertEquals(KnownNbt.Kind.BYTE, fireball.kind)
+        assertEquals("3b", KnownNbt.nbtTextOf(fireball, "3"))
+        val frame = KnownNbt.specsFor("minecraft:item_frame").first { it.key == "Facing" }
+        assertEquals(KnownNbt.Kind.BYTE, frame.kind)
+        assertEquals("2b", KnownNbt.nbtTextOf(frame, "2"))
+        val painting = KnownNbt.specsFor("minecraft:painting").first { it.key == "facing" }
+        assertEquals(KnownNbt.Kind.BYTE, painting.kind)
+    }
+
 }

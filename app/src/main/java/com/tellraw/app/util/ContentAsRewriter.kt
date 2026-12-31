@@ -28,6 +28,7 @@ object ContentAsRewriter {
 
     private data class Candidate(
         val index: Int,
+        val asSelector: String,
         val asVar: String,
         val conditions: List<String>,
         val newContent: String
@@ -68,14 +69,16 @@ object ContentAsRewriter {
                 return@forEachIndexed
             }
             val newContent = "@s" + cleaned.removePrefix(asVar)
-            candidates.add(Candidate(index, asVar, conditions, newContent))
+            candidates.add(Candidate(index, cleaned, asVar, conditions, newContent))
         }
 
         if (candidates.isEmpty()) return no()
         val driver = candidates.first()
-        val applied = candidates.filter { it.asVar == driver.asVar && it.conditions == driver.conditions }
+        val applied = candidates.filter {
+            it.asSelector == driver.asSelector && it.conditions == driver.conditions
+        }
         if (applied.size < candidates.size) {
-            notes.add("只有部分内容选择器使用同一个 as/条件，其余保持原样（请自行核对）")
+            notes.add("只有部分内容选择器使用同一个 as 选择器/条件，其余保持原样（请自行核对）")
         }
 
         val newComponents = components.toMutableList()
@@ -88,9 +91,9 @@ object ContentAsRewriter {
         val targetUsesS = trimmedTarget == "@s" || trimmedTarget.startsWith("@s[")
         val newTarget = if (targetUsesS) "@p" + trimmedTarget.removePrefix("@s") else trimmedTarget
 
-        val asSelector = if (context == null) driver.asVar else {
+        val asSelector = if (context == null) driver.asSelector else {
             val (filtered, _, reminders) = SelectorConverter.filterSelectorParameters(
-                driver.asVar, SelectorType.JAVA, context, nbtSyntax, target
+                driver.asSelector, SelectorType.JAVA, context, nbtSyntax, target
             )
             notes.addAll(reminders)
             filtered

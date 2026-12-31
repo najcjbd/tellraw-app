@@ -47,7 +47,7 @@ object FeatureGate {
         Feature.EXECUTE_ITEMS_SLOT_SOURCE to Min(spec(J, 26, 3), null),
         Feature.EXECUTE_SLOTS to Min(spec(J, 26, 3), null),
         Feature.EXECUTE_STOPWATCH to Min(spec(J, 1, 21, 11), null),
-        Feature.EXECUTE_IF_FUNCTION to Min(spec(J, 1, 19, 4), null),
+        Feature.EXECUTE_IF_FUNCTION to Min(spec(J, 1, 20, 2), null),
         Feature.ITEM_DATA_COMPONENTS to Min(spec(J, 1, 20, 5), null),
         Feature.EQUIPMENT_PREDICATE to Min(spec(J, 1, 21, 5), null),
         Feature.NBT_PREDICATE to Min(spec(J, 1, 13), null),

@@ -47,4 +47,18 @@ class VanillaIdAvailabilityTest {
         // 低于基岩数据基线时不误报
         assertNull(VanillaIdAvailability.issue("minecraft:mace", VanillaIdAvailability.Edition.BEDROCK, item(), b(1, 14, 60)))
     }
+
+    @Test fun java113ItemRenamesAndRenameChains() {
+        assertEquals("minecraft:bricks", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:brick_block", VanillaIdAvailability.Edition.JAVA, item(), j(1, 13, 2)))
+        assertEquals("minecraft:nether_quartz_ore", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:quartz_ore", VanillaIdAvailability.Edition.JAVA, item(), j(1, 13, 2)))
+        assertEquals("minecraft:lit_redstone_lamp", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:redstone_lamp", VanillaIdAvailability.Edition.JAVA, block(), j(1, 12, 2)))
+        assertEquals("minecraft:cobblestone_stairs", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:stone_stairs", VanillaIdAvailability.Edition.JAVA, block(), j(1, 13, 2)))
+        assertEquals("minecraft:tallgrass", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:short_grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 12, 2)))
+    }
+
 }

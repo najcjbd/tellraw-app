@@ -1602,7 +1602,7 @@ object SelectorConverter {
         result = result.replace(gamemodePattern) { match ->
             val prefix = match.groupValues[1]  // 前缀 (^或,)
             val negation = match.groupValues[2]  // ! 或空
-            val gamemodeValue = match.groupValues[3].trim()
+            val gamemodeValue = match.groupValues[3].trim().lowercase()
 
             if (gamemodeValue == "spectator") {
                 if (negation.isNotEmpty()) {
@@ -2217,7 +2217,7 @@ object SelectorConverter {
             for (match in mMatches.reversed()) {
                 val prefix = match.groupValues[1]  // 前缀 (^或,)
                 val negation = match.groupValues[2]  // ! 或空
-                val mValue = match.groupValues[3].trim()
+                val mValue = match.groupValues[3].trim().lowercase()
                 val matchText = match.value
 
                 // 如果是默认模式，需要提醒用户并转换为生存模式
@@ -3258,8 +3258,10 @@ object SelectorConverter {
                 // - 基岩版 slot.inventory,slot=0-... → Java版 Inventory Slot 9-...（需要+9）
                 val slotNumbers = parseSlotRange(slot, location, reminders, context)
                 if (slotNumbers.isEmpty()) {
-                    // 没有指定槽位，使用通用格式
-                    "nbt={Inventory:[{id:\"$itemId\"}]}"
+                    if (slot == null || slot.isBlank()) {
+                        reminders.add("hasitem $location 未指定 slot：Java 选择器 nbt 无法表示“该栏任意槽位”，已移除该条件")
+                    }
+                    ""
                 } else {
                     // 构建多个槽位的 NBT
                     // parseSlotRange 已经返回了转换后的 Java 版槽位编号
@@ -3274,7 +3276,10 @@ object SelectorConverter {
                 // 2026-09-27 实测：基岩 slot.enderchest 可用 -> 与前置框那条路保持一致
                 val slotNumbers = parseSlotRange(slot, location, reminders, context)
                 if (slotNumbers.isEmpty()) {
-                    "nbt={EnderItems:[{id:\"$itemId\"$countPart}]}"
+                    if (slot == null || slot.isBlank()) {
+                        reminders.add("hasitem $location 未指定 slot：Java 选择器 nbt 无法表示“该栏任意槽位”，已移除该条件")
+                    }
+                    ""
                 } else {
                     val nbtItems = slotNumbers.map { "{Slot:${it}b,id:\"$itemId\"$countPart}" }
                     "nbt={EnderItems:[${nbtItems.joinToString(",")}]}"
@@ -3421,8 +3426,9 @@ object SelectorConverter {
                     // - 基岩版 slot.inventory,slot=0-... → Java版 Inventory Slot 9-...（需要+9）
                     val slotNumbers = parseSlotRange(slot, location, reminders, context)
                     if (slotNumbers.isEmpty()) {
-                        // 没有指定槽位，使用通用格式
-                        inventoryItems.add("{id:\"$itemId\"$countPart}")
+                        if (slot == null || slot.isBlank()) {
+                            reminders.add("hasitem $location 未指定 slot：Java 选择器 nbt 无法表示“该栏任意槽位”，已移除该条件")
+                        }
                     } else {
                         // 构建多个槽位的 NBT
                         // parseSlotRange 已经返回了转换后的 Java 版槽位编号
@@ -3435,7 +3441,9 @@ object SelectorConverter {
                     // 末影箱 -> EnderItems（Slot 就是箱内编号，不做 +9）
                     val slotNumbers = parseSlotRange(slot, location, reminders, context)
                     if (slotNumbers.isEmpty()) {
-                        enderItems.add("{id:\"$itemId\"$countPart}")
+                        if (slot == null || slot.isBlank()) {
+                            reminders.add("hasitem $location 未指定 slot：Java 选择器 nbt 无法表示“该栏任意槽位”，已移除该条件")
+                        }
                     } else {
                         for (slotNum in slotNumbers) {
                             enderItems.add("{Slot:${slotNum}b,id:\"$itemId\"$countPart}")
@@ -4117,11 +4125,11 @@ object SelectorConverter {
         val slotMatch = slotPattern.find(itemData)
         val slotNum = slotMatch?.groupValues?.get(1)?.toIntOrNull()
 
-        // 跳过 SelectedItem (Slot:-106)
-        if (slotNum != null && slotNum == -106) return ""
-
-        // 跳过其他负数槽位
-        if (slotNum != null && slotNum < 0) return ""
+        // Java 1.9–1.21.4 玩家 Inventory 数字槽：-106 副手、100-103 靴/腿/胸/头
+        if (slotNum != null && slotNum < 0 && slotNum != -106) {
+            reminders.add("注意：Java版 Inventory 槽位 $slotNum 无效，已忽略该物品")
+            return ""
+        }
 
         // 如果没有Slot，不添加location和slot参数
         if (slotNum == null) {
@@ -4155,12 +4163,21 @@ object SelectorConverter {
         // 转换规则：
         // - Java版 Slot 0-8 → 基岩版 slot.hotbar 0-8（直接对应）
         // - Java版 Slot 9-35 → 基岩版 slot.inventory (Slot-9)
-        val (location, hasitemSlot) = if (slotNum >= 0 && slotNum <= 8) {
-            "slot.hotbar" to slotNum.toString()
-        } else {
-            // 添加提醒：Java版槽位编号转换为基岩版槽位编号
-            reminders.add("注意：Java版 Inventory 槽位 $slotNum 已转换为基岩版 slot.inventory 槽位 ${slotNum - 9}")
-            "slot.inventory" to (slotNum - 9).toString()
+        val (location, hasitemSlot) = when (slotNum) {
+            -106 -> "slot.weapon.offhand" to "0"
+            100 -> "slot.armor.feet" to "0"
+            101 -> "slot.armor.legs" to "0"
+            102 -> "slot.armor.chest" to "0"
+            103 -> "slot.armor.head" to "0"
+            in 0..8 -> "slot.hotbar" to slotNum.toString()
+            in 9..35 -> {
+                reminders.add("注意：Java版 Inventory 槽位 $slotNum 已转换为基岩版 slot.inventory 槽位 ${slotNum - 9}")
+                "slot.inventory" to (slotNum - 9).toString()
+            }
+            else -> {
+                reminders.add("注意：Java版 Inventory 槽位 $slotNum 超出 0-35，已忽略该物品")
+                return ""
+            }
         }
 
         return parseNbtItemToHasitem(itemData, location, hasitemSlot)
@@ -4219,21 +4236,27 @@ object SelectorConverter {
             // 按 2026-09-26 定的规则：0.. 取单值 0 -> count:0（= 没有这个物品，等同 scores 的 !x），
             // 所以交给下面的 endsWith("..") 分支处理（取 0 并提醒）。
             quantity.endsWith("..") -> {
-                // 2.. 或 2.5.. 取四舍五入后的值
-                val value = quantity.substringBefore("..").toDoubleOrNull()?.roundToInt()
-                if (value != null) {
+                // 2.. 或 2.5.. 取向上取整的值（整数堆叠数至少 >= min）
+                val value = quantity.substringBefore("..").toDoubleOrNull()?.let { kotlin.math.ceil(it).toInt() }
+                if (value != null && value >= 1) {
                     // 模板要两个参数（原值、转换后的值）：只传一个会在真机上抛
                     // MissingFormatArgumentException 并被兜底吞掉，用户看到的是一串 %1$s
                     reminders.add(getStringSafely(context, R.string.hasitem_quantity_min_only, value, value))
                     value.toString()
+                } else if (value != null) {
+                    reminders.add("hasitem quantity=$quantity 取整后小于 1，Java 物品数量没有对应写法，已移除数量限制")
+                    null
                 } else null
             }
             quantity.startsWith("..") -> {
-                // ..5 或 ..5.6 取四舍五入后的值
-                val value = quantity.substringAfter("..").toDoubleOrNull()?.roundToInt()
-                if (value != null) {
+                // ..5 或 ..5.6 取向下取整的值（整数堆叠数最多 <= max）
+                val value = quantity.substringAfter("..").toDoubleOrNull()?.let { kotlin.math.floor(it).toInt() }
+                if (value != null && value >= 1) {
                     reminders.add(getStringSafely(context, R.string.hasitem_quantity_max_only, value, value))
                     value.toString()
+                } else if (value != null) {
+                    reminders.add("hasitem quantity=$quantity 取整后小于 1，Java 物品数量没有对应写法，已移除数量限制")
+                    null
                 } else null
             }
             ".." in quantity -> {
@@ -4244,8 +4267,13 @@ object SelectorConverter {
                     val max = parts[1].toDoubleOrNull()
                     if (min != null && max != null) {
                         val midValue = ((min + max) / 2.0).roundToInt()
-                        reminders.add(getStringSafely(context, R.string.hasitem_quantity_range, min.roundToInt(), max.roundToInt(), midValue))
-                        midValue.toString()
+                        if (midValue < 1) {
+                            reminders.add("hasitem quantity=$quantity 取整后小于 1，Java 物品数量没有对应写法，已移除该条件")
+                            null
+                        } else {
+                            reminders.add(getStringSafely(context, R.string.hasitem_quantity_range, min.roundToInt(), max.roundToInt(), midValue))
+                            midValue.toString()
+                        }
                     } else null
                 } else null
             }
@@ -4257,14 +4285,19 @@ object SelectorConverter {
             else -> {
                 // 单个数字，直接使用（四舍五入）
                 val value = quantity.toDoubleOrNull()?.roundToInt()
-                if (value != null) {
+                if (value != null && value >= 1) {
                     val originalValue = quantity.toDoubleOrNull()
                     if (originalValue != null && originalValue % 1.0 != 0.0) {
                         // 如果是小数，添加提醒信息
                         reminders.add(getStringSafely(context, R.string.hasitem_quantity_rounded, originalValue, value))
                     }
                     value.toString()
-                } else null
+                } else {
+                    if (!quantity.startsWith("!")) {
+                        reminders.add("hasitem quantity=$quantity 取整后小于 1，Java 物品数量没有对应写法，已移除数量限制")
+                    }
+                    null
+                }
             }
         }
     }
@@ -4289,16 +4322,16 @@ object SelectorConverter {
 
         when {
             slot.endsWith("..") -> {
-                // 0.. 或 0.5.. 取四舍五入后的值
-                val value = slot.substringBefore("..").toDoubleOrNull()?.roundToInt()
+                // 0.. 或 0.5.. 取向上取整的值
+                val value = slot.substringBefore("..").toDoubleOrNull()?.let { kotlin.math.ceil(it).toInt() }
                 if (value != null) {
                     slotNumbers.add(value)
                     reminders.add(getStringSafely(context, R.string.hasitem_slot_min_only, value))
                 }
             }
             slot.startsWith("..") -> {
-                // ..8 或 ..8.6 取四舍五入后的值
-                val value = slot.substringAfter("..").toDoubleOrNull()?.roundToInt()
+                // ..8 或 ..8.6 取向下取整的值
+                val value = slot.substringAfter("..").toDoubleOrNull()?.let { kotlin.math.floor(it).toInt() }
                 if (value != null) {
                     slotNumbers.add(value)
                     reminders.add(getStringSafely(context, R.string.hasitem_slot_max_only, value))
@@ -4335,9 +4368,17 @@ object SelectorConverter {
             }
         }
 
-        // 转换槽位编号：基岩版到Java版
-        return slotNumbers.map { slotNum ->
-            when (location) {
+        val maxInput = when (location) {
+            "slot.hotbar" -> 8
+            "slot.inventory", "slot.enderchest" -> 26
+            else -> Int.MAX_VALUE
+        }
+        // 转换槽位编号：基岩版到Java版；非法/越界槽位不能生成错误 Slot
+        return slotNumbers.mapNotNull { slotNum ->
+            if (slotNum < 0 || slotNum > maxInput) {
+                reminders.add("hasitem $location 的槽位 $slotNum 无效（范围 0..$maxInput），已忽略该槽位")
+                null
+            } else when (location) {
                 "slot.hotbar" -> slotNum  // slot.hotbar 0-8 → Inventory 0-8
                 "slot.inventory" -> slotNum + 9  // slot.inventory 0 → Inventory 9
                 else -> slotNum

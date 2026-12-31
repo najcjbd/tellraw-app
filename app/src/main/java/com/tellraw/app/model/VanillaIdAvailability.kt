@@ -5015,7 +5015,7 @@ minecraft:zombie_head|1.21.42|
         val item: Boolean, val block: Boolean, val forward: Boolean, val reverse: Boolean
     )
     private val JAVA_RENAMES: List<Rename> = listOf(
-        Rename("minecraft:brick_block", "minecraft:brick", "1.13", true, false, true, true),
+        Rename("minecraft:brick_block", "minecraft:bricks", "1.13", true, false, true, true),
         Rename("minecraft:chorus_fruit_popped", "minecraft:popped_chorus_fruit", "1.13", true, false, true, true),
         Rename("minecraft:deadbush", "minecraft:dead_bush", "1.13", true, false, true, true),
         Rename("minecraft:end_bricks", "minecraft:end_stone_bricks", "1.13", true, false, true, true),
@@ -5030,7 +5030,7 @@ minecraft:zombie_head|1.21.42|
         Rename("minecraft:melon_block", "minecraft:melon", "1.13", true, false, true, true),
         Rename("minecraft:netherbrick", "minecraft:nether_brick", "1.13", true, false, true, true),
         Rename("minecraft:noteblock", "minecraft:note_block", "1.13", true, false, true, true),
-        Rename("minecraft:quartz_ore", "minecraft:quartz", "1.13", true, false, true, true),
+        Rename("minecraft:quartz_ore", "minecraft:nether_quartz_ore", "1.13", true, false, true, true),
         Rename("minecraft:red_flower", "minecraft:poppy", "1.13", true, false, true, true),
         Rename("minecraft:silver_shulker_box", "minecraft:light_gray_shulker_box", "1.13", true, false, true, true),
         Rename("minecraft:slime", "minecraft:slime_block", "1.13", true, false, true, true),
@@ -5135,8 +5135,7 @@ minecraft:zombie_head|1.21.42|
         var changed = false
         val seen = mutableSetOf<String>()
         while (seen.add(cur) && seen.size <= 8) {
-            // 仅当当前 ID 明确被记录为不可用/未加入时尝试别名；未知 ID 不猜。
-            if (issueRaw(cur, edition, kind, target) == null) break
+            // 重命名对照本身带版本方向；即使旧 ID 没出现在可用性表中（如 stone_stairs / lit_redstone_lamp），也要按其改写。
             val found = JAVA_RENAMES.firstOrNull { r ->
                 (kind == Kind.ITEM && r.item || kind == Kind.BLOCK && r.block) &&
                     ((r.forward && cur == r.old && target >= (parseVer(r.at, edition) ?: return@firstOrNull false)) ||
@@ -5146,6 +5145,9 @@ minecraft:zombie_head|1.21.42|
             if (next == cur) break
             cur = next
             changed = true
+            // 反向专用条目（如旧 grass -> 新 grass_block）只是旧版本的单步兼容映射，
+            // 得到旧 grass 后不能再沿 tallgrass -> grass 的独立改名链继续改写成 tallgrass。
+            if (!found.forward) break
         }
         return if (changed) cur else null
     }

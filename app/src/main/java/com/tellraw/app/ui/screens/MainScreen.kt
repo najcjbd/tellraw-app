@@ -120,8 +120,18 @@ fun MainScreen(
         stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver
     ) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(messageInput)) }
     
-    // 当messageInput变化时，同步更新messageTextFieldValue
+    // 进程重建后 TextFieldValue 由 rememberSaveable 恢复，而 ViewModel 是空的：
+    // 首次把恢复的文本回填给 ViewModel，不能让 LaunchedEffect 用空 messageInput 把它清掉。
+    var restoredMessagePending by rememberSaveable { mutableStateOf(true) }
     LaunchedEffect(messageInput) {
+        if (restoredMessagePending) {
+            restoredMessagePending = false
+            val restoredText = messageTextFieldValue.value.text
+            if (messageInput.isEmpty() && restoredText.isNotEmpty()) {
+                viewModel.updateMessage(restoredText)
+                return@LaunchedEffect
+            }
+        }
         if (messageTextFieldValue.value.text != messageInput) {
             // 保持当前的光标位置（如果可能的话）
             val currentCursorPosition = messageTextFieldValue.value.selection.start

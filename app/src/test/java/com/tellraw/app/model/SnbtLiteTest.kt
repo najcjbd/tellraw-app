@@ -93,4 +93,16 @@ class SnbtLiteTest {
         assertFalse(SnbtLite.matches(query, SnbtLite.parseValue("[1,2]")!!))
     }
 
+
+    @Test fun trailingJunkIsRejected() {
+        assertNull(SnbtLite.parseCompound("{Health:20} junk"))
+        assertNull(SnbtLite.parseValue("1 2"))
+    }
+
+    @Test fun lowercaseItemKeyUsesItemIdContext() {
+        val actual = SnbtLite.Value.Compound(SnbtLite.parseCompound("""{item:{id:"minecraft:splash_potion"}}""")!!)
+        val query = SnbtLite.Value.Compound(SnbtLite.parseCompound("""{item:{id:"minecraft:potion"}}""")!!)
+        assertFalse(SnbtLite.matches(query, actual))
+    }
+
 }

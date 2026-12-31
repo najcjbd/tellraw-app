@@ -269,8 +269,13 @@ class SettingsRepository @Inject constructor(
                 val simpleTranslateNesting = extractJsonValue(jsonString, KEY_SIMPLE_TRANSLATE_NESTING) != "false"
                 val chainAnchorEnabled = extractJsonValue(jsonString, KEY_CHAIN_ANCHOR_ENABLED) != "false"
                 // -1 = 最新；其余必须能被 VersionSpec 解析，否则回落 -1
-                val targetVersion = extractJsonValue(jsonString, KEY_TARGET_VERSION)
-                    ?.takeIf { it == "-1" || com.tellraw.app.model.VersionSpec.parse(it) != null } ?: "-1"
+                val rawTargetVersion = extractJsonValue(jsonString, KEY_TARGET_VERSION)
+                val targetVersion = when {
+                    rawTargetVersion == null -> "-1"
+                    rawTargetVersion.isBlank() -> ""
+                    rawTargetVersion == "-1" || com.tellraw.app.model.VersionSpec.parse(rawTargetVersion) != null -> rawTargetVersion
+                    else -> "-1"
+                }
                 
                 _mnHandlingMode.value = mnHandlingMode == VALUE_MODE_FONT
                 _mnMixedMode.value = mnMixedMode
