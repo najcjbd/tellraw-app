@@ -239,4 +239,53 @@ class GridConditionAuditTest {
         assertTrue(sel.neutral)
         assertEquals(listOf("p1"), sel.matched.map { it.uid })
     }
+
+
+    @Test
+    fun itemTagPredicateMatchesVanillaTags() {
+        val p = EditableGridEntity(
+            uid = "p", id = "minecraft:player", inventory = "0=minecraft:diamond_sword"
+        ).toGridEntity()
+        val ok = eval(
+            "if items entity @s hotbar.0 #minecraft:swords",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(ok.notes.joinToString(), ok.ok)
+        val unknown = eval(
+            "if items entity @s hotbar.0 #minecraft:not_a_tag",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(unknown.notes.joinToString(), unknown.notes.any { it.contains("标签") })
+    }
+
+    @Test
+    fun customVanillaSlotSourceSnbtIsEvaluated() {
+        val p = EditableGridEntity(uid = "p", id = "minecraft:player").toGridEntity()
+        val range = eval(
+            """if slots entity @s {type:"minecraft:slot_range",slots:"weapon"}""",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(range.notes.joinToString(), range.ok)
+        val group = eval(
+            """if slots entity @s {type:"minecraft:group",terms:[{type:"minecraft:slot_range",slots:"weapon"}]}""",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(group.notes.joinToString(), group.ok)
+        val empty = eval(
+            """if slots entity @s {type:"minecraft:empty"}""",
+            entity = p, all = listOf(p)
+        )
+        assertFalse(empty.ok)
+        val zeroLimit = eval(
+            """if slots entity @s {type:"minecraft:limit_slots",limit:0,slot_source:{type:"minecraft:slot_range",slots:"weapon"}}""",
+            entity = p, all = listOf(p)
+        )
+        assertFalse(zeroLimit.ok)
+        val contentItems = eval(
+            """if items entity @s {type:"minecraft:slot_range",slots:"hotbar.*"} minecraft:diamond""",
+            entity = EditableGridEntity(uid="x", id="minecraft:player", inventory="0=minecraft:diamond").toGridEntity(),
+            all = listOf(EditableGridEntity(uid="x", id="minecraft:player", inventory="0=minecraft:diamond").toGridEntity())
+        )
+        assertTrue(contentItems.notes.joinToString(), contentItems.ok)
+    }
 }

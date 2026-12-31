@@ -525,14 +525,19 @@ object GridConditionEvaluator {
                 notes.add("items 谓词不支持在物品 ID 前取反（Java 用 *[!测试项]）；该条件未参与筛选")
                 return CondEval(true, 6, neutral = true)
             }
+            val slotMatcher = slotSourceMatcher(slots, notes)
+            if (slotMatcher == null) {
+                notes.add("items 条件的槽位源 $slots 未建模，已按未参与筛选处理")
+                return CondEval(true, 6, neutral = true)
+            }
             val (ok, neutral) = if (target == "@s" || target.startsWith("@s")) {
                 if (target != "@s") {
                     notes.add("items 源 $target 的方括号条件未参与求值，网格按当前候选实体的物品近似")
                 }
-                matchesItemPredicate(entity.items, slots, predicate, notes)
+                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher)
             } else {
                 notes.add("items 条件的目标不是 @s（$target），网格按候选实体近似")
-                matchesItemPredicate(entity.items, slots, predicate, notes)
+                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher)
             }
             return CondEval(ok, 6, neutral = neutral)
         }
@@ -549,7 +554,12 @@ object GridConditionEvaluator {
                 notes.add("方块表里没有 ${posKey(pos)} 的容器数据，items 条件未参与筛选")
                 return CondEval(true, 8, neutral = true)
             }
-            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes)
+            val slotMatcher = slotSourceMatcher(slots, notes)
+            if (slotMatcher == null) {
+                notes.add("items 条件的槽位源 $slots 未建模，已按未参与筛选处理")
+                return CondEval(true, 8, neutral = true)
+            }
+            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes, slotMatcher)
             return CondEval(ok, 8, neutral = neutral)
         }
         return null
@@ -570,14 +580,19 @@ object GridConditionEvaluator {
         if (source == "entity") {
             val target = tokens.getOrNull(i + 3) ?: return null
             val slots = tokens.getOrNull(i + 4) ?: return null
+            val slotMatcher = slotSourceMatcher(slots, notes)
+            if (slotMatcher == null) {
+                notes.add("slots 条件的槽位源 $slots 未建模，已按未参与筛选处理")
+                return CondEval(true, 5, neutral = true)
+            }
             val ok = if (target == "@s" || target.startsWith("@s")) {
                 if (target != "@s") {
                     notes.add("slots 源 $target 的方括号条件未参与求值，网格按当前候选实体近似")
                 }
-                entityHasSlots(entity, slots)
+                entityHasSlots(entity, slotMatcher)
             } else {
                 notes.add("slots 条件的目标不是 @s（$target），网格按候选实体近似")
-                entityHasSlots(entity, slots)
+                entityHasSlots(entity, slotMatcher)
             }
             return CondEval(ok, 5)
         }
@@ -589,7 +604,12 @@ object GridConditionEvaluator {
                 notes.add("方块表里没有 ${posKey(pos)} 的容器数据，slots 条件未参与筛选")
                 return CondEval(true, 7, neutral = true)
             }
-            return CondEval(blockHasSlots(block, slots), 7)
+            val slotMatcher = slotSourceMatcher(slots, notes)
+            if (slotMatcher == null) {
+                notes.add("slots 条件的槽位源 $slots 未建模，已按未参与筛选处理")
+                return CondEval(true, 7, neutral = true)
+            }
+            return CondEval(blockHasSlots(block, slotMatcher), 7)
         }
         return null
     }
@@ -673,9 +693,10 @@ object GridConditionEvaluator {
         items: Map<String, GridItem>,
         slots: String,
         predicate: String,
-        notes: MutableList<String>
+        notes: MutableList<String>,
+        slotMatcher: ((String) -> Boolean)? = null
     ): Pair<Boolean, Boolean> {
-        val candidates = items.filterKeys { slotMatches(slots, it) }.values
+        val candidates = items.filterKeys { slotMatcher?.invoke(it) ?: slotMatches(slots, it) }.values
         val p = predicate.trim()
         if (p.isEmpty()) return candidates.any { true } to false
 
@@ -685,9 +706,14 @@ object GridConditionEvaluator {
             p.substring(bracketIndex + 1, p.length - 1)
         } else ""
 
+        var wantTag: Set<String>? = null
         if (idPart.startsWith("#")) {
-            notes.add("物品标签谓词 $idPart 未建模，已按未参与筛选处理")
-            return true to true
+            val tagItems = ItemTags.itemsForTag(idPart)
+            if (tagItems == null) {
+                notes.add("物品标签谓词 $idPart 未在标签表中找到，已按未参与筛选处理")
+                return true to true
+            }
+            wantTag = tagItems.map { normBlock(it) }.toSet()
         }
         if (idPart.startsWith("!")) {
             // Java 原版实测：item_predicate 的 ID 前不能写 !（! 只能加在 [] 内的测试项前），
@@ -740,7 +766,8 @@ object GridConditionEvaluator {
 
         // 同一件物品必须同时满足所有 AND 组；组内任一 OR 项即可。
         return candidates.any { item ->
-            (wantId == null || normBlock(item.id) == wantId) &&
+            ((wantTag != null && normBlock(item.id) in wantTag) ||
+                (wantTag == null && (wantId == null || normBlock(item.id) == wantId))) &&
                 parsedGroups.all { orGroup ->
                     orGroup.isEmpty() || orGroup.any { term -> matchesTerm(item, term) }
                 }
@@ -812,7 +839,7 @@ object GridConditionEvaluator {
         }
     }
 
-    private fun entityHasSlots(e: GridEntity, slots: String): Boolean {
+    private fun entityHasSlots(e: GridEntity, matchSlot: (String) -> Boolean): Boolean {
         val known = mutableSetOf<String>()
         when (EntityRegistry.categoryOf(e.id)) {
             EntityRegistry.Category.PLAYER -> {
@@ -836,10 +863,10 @@ object GridConditionEvaluator {
             else -> Unit
         }
         known += e.items.keys
-        return known.any { slotMatches(slots, it) }
+        return known.any { matchSlot(it) }
     }
 
-    private fun blockHasSlots(block: GridBlock, slots: String): Boolean {
+    private fun blockHasSlots(block: GridBlock, matchSlot: (String) -> Boolean): Boolean {
         val containerBlocks = setOf(
             "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
             "dispenser", "dropper", "hopper", "brewing_stand", "shulker_box"
@@ -849,7 +876,88 @@ object GridConditionEvaluator {
         val keys = mutableSetOf<String>()
         if (hasContainer) keys += "container"
         for (i in block.items.keys) keys += "container.$i"
-        return keys.any { slotMatches(slots, it) }
+        return keys.any { matchSlot(it) }
+    }
+
+    /**
+     * 解析 Java 26.3 的 <slots> / slot_source：
+     *  - 内置槽位名/通配符（weapon.mainhand、container.0..8 等）；
+     *  - 自定义 SNBT：slot_range / group / empty / limit_slots（filtered、contents 等暂按未建模）。
+     */
+    private fun slotSourceMatcher(token: String, notes: MutableList<String>): ((String) -> Boolean)? {
+        val t = token.trim()
+        if (!t.startsWith("{")) {
+            return { key -> slotMatches(t, key) }
+        }
+        val map = SnbtLite.parseCompound(t) ?: run {
+            notes.add("自定义 slot_source SNBT 解析失败：$t")
+            return null
+        }
+        fun str(key: String): String? = (map[key] as? SnbtLite.Value.Str)?.v
+        val type = str("type")?.removePrefix("minecraft:")?.lowercase()
+            ?: run {
+                notes.add("自定义 slot_source 缺少 type 字段：$t")
+                return null
+            }
+        return when (type) {
+            "slot_range" -> {
+                val slots = str("slots")
+                if (slots.isNullOrBlank()) {
+                    notes.add("slot_range 缺少 slots 字段：$t")
+                    null
+                } else {
+                    val src = str("source")
+                    if (src != null && src !in setOf("this", "container", "block")) {
+                        notes.add("slot_range 的 source=$src 未建模，按当前网格目标近似")
+                    }
+                    ({ key -> slotMatches(slots, key) })
+                }
+            }
+            "group" -> {
+                val terms = (map["terms"] as? SnbtLite.Value.ListV)?.items
+                if (terms == null || terms.isEmpty()) {
+                    notes.add("group slot_source 缺少 terms：$t")
+                    null
+                } else {
+                    val matchers = terms.map { term ->
+                        val child = when (term) {
+                            is SnbtLite.Value.Str -> return@map null
+                            is SnbtLite.Value.Compound -> slotSourceMatcher(SnbtLite.serialize(term), notes)
+                            else -> null
+                        }
+                        child
+                    }
+                    if (matchers.any { it == null }) {
+                        notes.add("group slot_source 含未建模的引用项，已按未参与筛选处理：$t")
+                        null
+                    } else {
+                        val usable = matchers.filterNotNull()
+                        ({ key -> usable.any { it(key) } })
+                    }
+                }
+            }
+            "empty" -> ({ _ -> false })
+            "limit_slots" -> {
+                val limit = (map["limit"] as? SnbtLite.Value.Num)?.v?.toInt()
+                val innerVal = map["slot_source"]
+                val inner = when (innerVal) {
+                    is SnbtLite.Value.Compound -> slotSourceMatcher(SnbtLite.serialize(innerVal), notes)
+                    is SnbtLite.Value.Str -> slotSourceMatcher(innerVal.v, notes)
+                    else -> null
+                }
+                if (limit == null || inner == null) {
+                    notes.add("limit_slots 缺少 limit/slot_source，已按未参与筛选处理：$t")
+                    null
+                } else {
+                    if (limit > 0) notes.add("limit_slots 仅按 limit>0 近似，未限制槽位数量")
+                    if (limit <= 0) ({ _ -> false }) else ({ key -> inner(key) })
+                }
+            }
+            else -> {
+                notes.add("自定义 slot_source 类型 ${type} 未建模，已按未参与筛选处理")
+                null
+            }
+        }
     }
 
     private fun parseRange(v: String): Pair<Double?, Double?> {

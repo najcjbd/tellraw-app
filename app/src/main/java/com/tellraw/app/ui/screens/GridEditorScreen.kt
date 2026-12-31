@@ -1393,6 +1393,14 @@ private fun previewMessage(
             }
             TextComponentHelper.ComponentType.KEYBIND -> c.content
             TextComponentHelper.ComponentType.NBT -> "[nbt]"
+            TextComponentHelper.ComponentType.OBJECT -> {
+                val o = TextComponentHelper.parseObjectContent(c.content)
+                when (o?.get("object")?.takeIf { it.isJsonPrimitive }?.asString?.removePrefix("minecraft:")) {
+                    "atlas" -> "sprite:" + (o.get("sprite")?.takeIf { it.isJsonPrimitive }?.asString ?: "?")
+                    "player" -> "[player]"
+                    else -> "[object]"
+                }
+            }
             TextComponentHelper.ComponentType.TRANSLATE -> {
                 val withSub = c.subComponents
                     .firstOrNull { it.type == TextComponentHelper.SubComponentType.WITH_JSON }

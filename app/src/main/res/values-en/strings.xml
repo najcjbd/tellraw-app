@@ -366,6 +366,7 @@
     <string name="component_score">Score</string>
     <string name="component_selector">Selector</string>
     <string name="component_keybind">Keybind</string>
+    <string name="component_object">Object</string>
     <string name="component_nbt">NBT</string>
     <string name="component_with">With</string>
     <string name="component_with_json">with (JSON components)</string>

@@ -323,19 +323,19 @@ jobs:
 
 > 这里记录"已经知道但暂未实现/无法完全等价"的能力边界。UI 交互问题不在此列。
 
-- **实体 ID**：Java/基岩实体 ID 有对照表，并按目标版本校验实体是否已加入（Java 1.8.9–26.4 / 基岩 1.14.60.5–1.26.71.1 的官方注册表/BDS 行为包数据）；**物品/方块 ID 的跨版本差异尚未建表**。
-- **items 谓词**：支持 id/`*`、`count`/`count~{min,max}`、`damage`、`custom_data~{...}` 等；**不覆盖 `#物品标签`**，附魔/属性等复杂组件只做 SNBT 子集匹配。Java 原版实测 **不接受 `items ... !id`**（ID 前不能取反，`!` 只能用于 `[]` 内的测试项，如 `*[!count=1]`）；网格遇到这种写法会提示并标为“未参与筛选”，不会反向排除所有实体。
-- **slots 条件**：按文档语义判断"是否有匹配槽位源的槽位"；支持内置槽位名/通配符，**26.3 的自定义 slot_source（命名空间 ID / SNBT）未建模**。
+- **实体 ID**：Java/基岩实体 ID 有对照表，并按目标版本校验实体是否已加入（Java 1.8.9–26.4 / 基岩 1.14.60.5–1.26.71.1 的官方注册表/BDS 行为包数据）；**物品/方块 ID 的完整跨版本对照表仍未建**（跨版本物品/方块改名与新增校验尚未接入转换/求值；实体 ID 已建表）。
+- **items 谓词**：支持 id/`*`、`#物品标签`（内置 Java 26.3 原版物品标签表，如 `#minecraft:swords`）、`count`/`count~{min,max}`、`damage`、`custom_data~{...}` 等；附魔/属性等复杂组件只做 SNBT 子集匹配。Java 原版实测 **不接受 `items ... !id`**（ID 前不能取反，`!` 只能用于 `[]` 内的测试项，如 `*[!count=1]`）；网格遇到这种写法会提示并标为“未参与筛选”，不会反向排除所有实体。
+- **slots 条件**：按文档语义判断"是否有匹配槽位源的槽位"；支持内置槽位名/通配符，以及 26.3 原版自定义 SNBT slot_source 的 `slot_range` / `group` / `empty` / `limit_slots`（`filtered` / `contents` 及注册表引用未建模，会提示未参与筛选）。
 - **内容驱动 as**：scores=!、hasitem 空气/quantity=0 等可驱动 as；**多个内容选择器负条件不一致时只改写第一组**（单条 tellraw 无法无损拆分多组）。
 - **网格求值**：按原顺序逐步模拟 `as/on/at/positioned/rotated/facing/align/anchored/in`，并用 yaw/pitch 处理 `^ ^ ^` 局部坐标；`on` 关系需在实体编辑器里设置。`@r` / `sort=random` 使用运行时真随机（界面有“重新随机”）；`summon` 只做**有限模拟**：按当前坐标/维度生成临时幽灵实体，使用空 tags/scores、0 视角和类型/判定箱；标记 NBT/装备/变体/生成副作用未建模，最终只在网格结果里显示，不写回存档；多命令 tag 方案仍回退单链。`in` 会切换执行维度，世界条件（方块/群系/loaded/函数/stopwatch）按维度分别存储并使用；判定箱为近似值；`block/biome/dimension/function/stopwatch` 需要手填世界条件，未填时明确提示"未参与筛选"。
 - **translate**：
   - Java 支持 fallback；基岩不支持 fallback（提醒）。
-  - translate 自身的 color/bold 等样式不保留。
+  - translate/selector/score/文本组件的 color/bold 等样式在 Java 输出保留；基岩 rawtext 用 § 转场近似（嵌套 with 里的 translate/selector/score 也已保留基础样式）。
   - `with` 支持纯文本 / `with(JSON)`；JSON → 纯文本会丢失样式（纯文本模式的必然结果）。
   - 选中 translate 后可用「构造 with 参数…」编辑嵌套参数：纯文本（颜色/格式）、translate（可无限嵌套）、selector、score、keybind、NBT、原始 JSON。设置里新增「简单 translate 嵌套」（默认开、持久化）：消息卡片会显示蓝色 `TranslateN` 令牌，N 是消息中第 N 个 translate，点令牌可直接重新打开构造器。可视化页现在是**树形大纲 + 检查器**：节点可展开/折叠、选中后在下方内联编辑，支持原位添加、复制、上移/下移、删除和添加子参数，不再弹窗叠弹窗；顶部有“翻译键 + 按顺序填空”的直白说明，根/嵌套节点都有「快速填空」（文字、玩家/实体、计分板、嵌套翻译），参数未填完整会给出路径提示；文本颜色带常用色快选，草稿可跨旋转保存。
   - 基岩 with 支持嵌套 rawtext/translate，但**嵌套组件样式不完全保留**。
   - 网格 translate 预览使用内置常见键模板，不读取客户端语言文件。
-  - 顶层文本组件仍不支持 keybind / nbt / object（精灵图），只提醒；with 内部可通过构造器或原始 JSON 写入。
+  - 顶层 keybind / nbt / object 文本组件已支持（object 需 Java 26.1+；基岩 rawtext 不支持 keybind/nbt/object，会提醒并以空文本占位）；with 内部可通过构造器或原始 JSON 写入。
 - **物品栏/装备**：`items`/`slots` 的方块容器需要手填方块表；`custom_data` 等组件需要手动写 JSON/SNBT。
 - **版本感知**：已按真实对应版本验证 Java 1.8.9/1.9.4/1.10.2/1.11.2/1.12.2/1.13.2/1.15.2/1.20.4/1.20.5/1.21.1/1.21.5/1.21.11/26.x 与官方 BDS 1.14.60.5–1.26.71.1（下载各版本官方包提取实体表；1.16.221 逐项选择器实测，另启动 1.26.45.1/1.26.71.1 验证）。Java <1.13 会自动保留或反向转换旧选择器参数（r/rm、rx/ry、m、l/lm、c），1.13+ 专有参数会转换或移除并提醒；Java <1.16 会把 #RRGGBB 降级为最接近的旧版颜色；Java 1.13+ 的 @a/@p/@r 与基岩的 @a/@p 不再允许 type=（基岩 @r 实测允许）；Java 实体 ID 会按版本改写（1.13 扁平化、1.16 zombified_piglin、1.21.2 船实体拆分 boat→oak_boat、1.21.5 potion→splash_potion/lingering_potion、旧 Java 名的基岩对照）；新增按目标版本的实体可用性校验：目标版本未加入或不支持某实体时对 type= 给出明确提醒（如 Java 1.8 无灾厄村民、1.12 无鱼类/掠夺者、基岩 1.19 无 camel）。旧版（<1.20.5）非玩家 hasitem 用 HandItems/ArmorItems 近似（不能区分具体槽位）。Java 26.3 的 items 槽位源写法未生成（我们生成的槽位名在 26.3 仍合法）；混合模式是启发式，不能保证所有混写等价。
 - **多命令 tag（默认关闭）**：用于把一条命令的结果用多条命令追出来。可折进**最终执行者选择器**的 `score matches`、根 `data`、纯 `entity @s` 参数会折成 `scores=`/`nbt=`/选择器参数；`items`、`blocks` 等仍逐条件 tag 到最终执行者。最终命令是 `execute <重放的位置/维度上下文> run tellraw <原收信人>`（简单链会替换为带 tag 的最终执行者），所以同一执行者必须满足全部 tag 条件；`on`/多个 `as` 都写在条件之前时也成立。`predicate/function/stopwatch` 属顺序/随机/副作用敏感条件，自动走整链 tag 保序；条件之间还有修饰、或转换生成 `as` 时也走整链。单 `as` 且无 `on/summon` 时，会把原前缀中的 `at/positioned/rotated/facing/align/anchored/in` 重放到最终 tellraw，`@p/@n/@r`、距离/`limit/sort` 收信人和消息内 selector 可在同一上下文下保留；`@p/@n/@r` 的否定条件、多个 `as`、`on`、`summon` 仍回退单链；`at/positioned as/rotated as/facing entity` 这类可能多目标分叉的修饰统一走整链。目标版本缺少某条件时仍会继续但明确标注“tag 方案不等价”。同一最终执行者被多个 base 分支命中时会合并重复 tellraw 次数（tag 优先策略，输出会标注）。`summon` 回退单链；selector 级否定/内容驱动 as 回退单命令。收信人选择器和消息 JSON 里的 selector 组件也各自建独立 tag 集（按需）：目标版本选择器表达不了的否定条件拆成 execute 条件并打 tag，再改写对应 selector；最终 tellraw 能独立就独立。网格可直接粘贴这套多行命令，按每条 tag 条件模拟后显示最终会收到 tellraw 的实体。`on` 关系已建模：实体编辑器可选择 attacker/controller/leasher/origin/owner/passengers/target/vehicle 指向场上实体；选择器用大头照 + 名字（自定义名优先，否则生物名）+ 点按头像查看该实体 NBT；`vehicle` 的骑手跟随载具、`passengers` 的乘客跟随载具，保存/拖动结束时会同步坐标；`vehicle ↔ passengers` 在网格模型里自动维护双向引用（不写游戏 NBT，单侧 NBT 字段不伪造反向值）。
