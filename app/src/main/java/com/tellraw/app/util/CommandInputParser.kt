@@ -218,7 +218,9 @@ object CommandInputParser {
                 else -> emptyList()
             }
             // JSON 数组的兄弟组件互不继承；平铺成 TEXT 模型时用 §r 隔开
-            if (previousStyled && decoded.isNotEmpty()) {
+            // 空组件（如 {"extra":[]}）不占位，也不能把前一个组件的样式状态清掉。
+            if (decoded.isEmpty()) continue
+            if (previousStyled) {
                 out.add(TextComponent(ComponentType.TEXT, "§r"))
             }
             out.addAll(decoded)
@@ -337,9 +339,13 @@ object CommandInputParser {
                     interpret = obj.get("interpret")?.takeIf {
                         it.isJsonPrimitive && it.asJsonPrimitive.isBoolean
                     }?.asBoolean,
-                    separator = obj.get("separator")?.takeIf {
-                        it.isJsonPrimitive && it.asJsonPrimitive.isString
-                    }?.asString
+                    separator = obj.get("separator")?.let { sep ->
+                        when {
+                            sep.isJsonPrimitive && sep.asJsonPrimitive.isString -> sep.asString
+                            sep.isJsonObject || sep.isJsonArray -> sep.toString()
+                            else -> null
+                        }
+                    }
                 )
                 out.add(TextComponent(ComponentType.NBT, nbtSpec, style = effectiveStyle))
             }

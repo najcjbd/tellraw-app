@@ -53,8 +53,8 @@ object VersionDiff {
     enum class InputShape { ONLY_LEGACY, ONLY_MODERN, MIXED, NEITHER }
 
     fun shapeOf(text: String): InputShape {
-        val old = findUnquoted(text, LEGACY_TAG_RE) != null
-        val modern = findUnquoted(text, MODERN_COMPONENTS_RE) != null
+        val old = findLegacyTagStart(text) != null
+        val modern = findModernComponentsStart(text) != null
         return when {
             old && modern -> InputShape.MIXED
             old -> InputShape.ONLY_LEGACY
@@ -89,7 +89,10 @@ object VersionDiff {
                 continue
             }
             val m = EQUIPMENT_MARKER.find(text, i)
-            if (m != null && m.range.first == i) return true
+            if (m != null && m.range.first == i) {
+                val prev = if (i > 0) text[i - 1] else null
+                if (prev == null || !(prev.isLetterOrDigit() || prev == '_' || prev == '-')) return true
+            }
             i++
         }
         return false
@@ -173,33 +176,216 @@ object VersionDiff {
      */
     fun routesEquipmentViaItems(syntax: NbtSyntax): Boolean = syntax == NbtSyntax.MODERN_PRE_1_21_5
 
-    private val LEGACY_TAG_RE = Regex("""\btag\s*:\s*\{""")
-    private val MODERN_COMPONENTS_RE = Regex("""\bcomponents\s*:\s*\{""")
-
     fun findLegacyTagStart(text: String, start: Int = 0): Int? =
-        findUnquoted(text, LEGACY_TAG_RE, start)?.range?.first
+        findCompoundKeyStart(text, "tag", start)
 
     fun findModernComponentsStart(text: String, start: Int = 0): Int? =
-        findUnquoted(text, MODERN_COMPONENTS_RE, start)?.range?.first
+        findCompoundKeyStart(text, "components", start)
 
-    /** 只在引号外查找；SNBT 字符串里出现的同名文本不能改写。 */
-    private fun findUnquoted(s: String, re: Regex, start: Int = 0): MatchResult? {
-        var quote: Char? = null
+    /**
+     * 查找作为复合键使用的 key（支持 `tag:{`、`"tag":{`、`tag={…}`），
+     * 跳过字符串值；`foo-tag:` / `my_tag:` 之类更长键名不算。
+     */
+    private fun findCompoundKeyStart(s: String, key: String, start: Int = 0): Int? {
         var i = start
         while (i < s.length) {
             val c = s[i]
-            if (quote != null) {
-                if (c == '\\' && i + 1 < s.length) { i += 2; continue }
-                if (c == quote) quote = null
-                i++
+            if (c == '"' || c == '\'') {
+                val st = i
+                val q = c
+                val sb = StringBuilder()
+                var j = i + 1
+                while (j < s.length) {
+                    if (s[j] == '\\' && j + 1 < s.length) {
+                        sb.append(s[j + 1]); j += 2; continue
+                    }
+                    if (s[j] == q) break
+                    sb.append(s[j]); j++
+                }
+                if (j >= s.length) return null
+                if (sb.toString().trim() == key) {
+                    var k = j + 1
+                    while (k < s.length && s[k].isWhitespace()) k++
+                    if (k < s.length && (s[k] == ':' || s[k] == '=')) {
+                        k++
+                        while (k < s.length && s[k].isWhitespace()) k++
+                        if (k < s.length && s[k] == '{') return st
+                    }
+                }
+                i = j + 1
                 continue
             }
-            if (c == '"' || c == '\'') { quote = c; i++; continue }
-            val m = re.find(s, i)
-            if (m != null && m.range.first == i) return m
+            if (c.isLetter() || c == '_') {
+                val st = i
+                while (i < s.length && (s[i].isLetterOrDigit() || s[i] == '_' || s[i] == '-' || s[i] == '.')) i++
+                val word = s.substring(st, i)
+                val prev = if (st > 0) s[st - 1] else null
+                val boundaryOk = prev == null || prev == '{' || prev == ',' || prev.isWhitespace()
+                if (word == key && boundaryOk) {
+                    var k = i
+                    while (k < s.length && s[k].isWhitespace()) k++
+                    if (k < s.length && (s[k] == ':' || s[k] == '=')) {
+                        k++
+                        while (k < s.length && s[k].isWhitespace()) k++
+                        if (k < s.length && s[k] == '{') return st
+                    }
+                }
+                continue
+            }
             i++
         }
         return null
+    }
+
+    /** 在复合体顶层找某个键对应条目的范围（含键和值，不含逗号）。 */
+    private fun topLevelEntryRange(body: String, key: String): IntRange? {
+        var depth = 0
+        var quote: Char? = null
+        var entryStart = 0
+        fun inspect(end: Int): IntRange? {
+            val raw = body.substring(entryStart, end)
+            val lead = raw.indexOfFirst { !it.isWhitespace() }
+            if (lead < 0) return null
+            val trail = raw.indexOfLast { !it.isWhitespace() }
+            val kStart = entryStart + lead
+            val kEnd = entryStart + trail + 1
+            val part = body.substring(kStart, kEnd)
+            var sep = -1
+            var d = 0; var q: Char? = null
+            var idx = 0
+            while (idx < part.length) {
+                val ch = part[idx]
+                if (q != null) {
+                    if (ch == '\\' && idx + 1 < part.length) { idx += 2; continue }
+                    if (ch == q) q = null
+                    idx++; continue
+                }
+                when (ch) {
+                    '"', '\'' -> q = ch
+                    '{', '[' -> d++
+                    '}', ']' -> d--
+                    ':', '=' -> if (d == 0) { sep = idx; idx = part.length }
+                }
+                idx++
+            }
+            if (sep <= 0) return null
+            val k = part.substring(0, sep).trim().removeSurrounding("\"").removeSurrounding("'")
+            if (k != key) return null
+            return kStart..(kEnd - 1)
+        }
+        var i = 0
+        while (i < body.length) {
+            val c = body[i]
+            if (quote != null) {
+                if (c == '\\') { i += 2; continue }
+                if (c == quote) quote = null
+                i++; continue
+            }
+            when (c) {
+                '"', '\'' -> quote = c
+                '{', '[' -> depth++
+                '}', ']' -> depth--
+                ',' -> if (depth == 0) {
+                    inspect(i)?.let { return it }
+                    entryStart = i + 1
+                }
+            }
+            i++
+        }
+        return inspect(body.length)
+    }
+
+    /** 把条目范围替换为新的 `key:value` 文本；[newKey] 非 null 时同时替换键名。 */
+    private fun replaceEntryValue(entry: String, newValue: String, newKey: String? = null): String? {
+        var depth = 0
+        var quote: Char? = null
+        var i = 0
+        while (i < entry.length) {
+            val c = entry[i]
+            if (quote != null) {
+                if (c == '\\') { i += 2; continue }
+                if (c == quote) quote = null
+                i++; continue
+            }
+            when (c) {
+                '"', '\'' -> quote = c
+                '{', '[' -> depth++
+                '}', ']' -> depth--
+                ':', '=' -> if (depth == 0) {
+                    val rawKey = entry.substring(0, i)
+                    val indent = rawKey.takeWhile { it.isWhitespace() }
+                    val key = newKey ?: rawKey.trim()
+                    return "$indent$key:$newValue"
+                }
+            }
+            i++
+        }
+        return null
+    }
+
+    /**
+     * 改写物品堆栈顶层的 Count（旧）<-> count（新）。
+     * 仅处理同时含顶层 id 与目标键的复合体，避免误改 custom_data 中的普通字段。
+     */
+    fun rewriteStackCounts(text: String, toModern: Boolean): Pair<String, Boolean> {
+        var changed = false
+        fun transform(s: String): String {
+            val sb = StringBuilder()
+            var i = 0
+            while (i < s.length) {
+                val c = s[i]
+                if (c == '"' || c == '\'') {
+                    val q = c
+                    sb.append(c); i++
+                    while (i < s.length) {
+                        val ch = s[i]
+                        sb.append(ch); i++
+                        if (ch == '\\' && i < s.length) { sb.append(s[i]); i++; continue }
+                        if (ch == q) break
+                    }
+                    continue
+                }
+                if (c == '{') {
+                    val close = matchBrace(s, i)
+                    if (close == null) { sb.append(c); i++; continue }
+                    val inner = transform(s.substring(i + 1, close))
+                    val idRange = topLevelEntryRange(inner, "id")
+                    val oldKey = if (toModern) "Count" else "count"
+                    val cntRange = topLevelEntryRange(inner, oldKey)
+                    var outInner = inner
+                    if (idRange != null && cntRange != null) {
+                        val part = inner.substring(cntRange.first, cntRange.last + 1)
+                        val sep = part.indexOfFirst { it == ':' || it == '=' }
+                        if (sep > 0) {
+                            val rawVal = part.substring(sep + 1).trim()
+                            val newVal = if (toModern) {
+                                legacyValueToModern("Count", rawVal)
+                            } else {
+                                modernValueToLegacy("count", rawVal)
+                            }
+                            if (newVal != null) {
+                                val entryText = inner.substring(cntRange.first, cntRange.last + 1)
+                                val newKey = if (toModern) "count" else "Count"
+                                val replaced = replaceEntryValue(entryText, newVal, newKey)
+                                if (replaced != null) {
+                                    outInner = inner.replaceRange(
+                                        cntRange.first, cntRange.last + 1, replaced
+                                    )
+                                    changed = true
+                                }
+                            }
+                        }
+                    }
+                    sb.append('{').append(outInner).append('}')
+                    i = close + 1
+                    continue
+                }
+                sb.append(c); i++
+            }
+            return sb.toString()
+        }
+        val out = transform(text)
+        return out to changed
     }
 
     /** 旧写法里"自定义数据"的整体搬运规则：`tag:{…}` -> `components:{"minecraft:custom_data":{…}}`。 */
@@ -355,8 +541,18 @@ object VersionDiff {
         "can_break", "can_place_on" -> {
             val body = modernValue.trim()
             if (!body.startsWith("{")) null
-            else Regex("blocks\\s*:\\s*(.+?)\\s*$", RegexOption.DOT_MATCHES_ALL)
-                .find(body.removeSurrounding("{", "}"))?.groupValues?.get(1)?.trim()
+            else {
+                val inner = body.removeSurrounding("{", "}")
+                val r = topLevelEntryRange(inner, "blocks")
+                if (r == null) null else {
+                    val entry = inner.substring(r.first, r.last + 1)
+                    val sep = entry.indexOfFirst { it == ':' || it == '=' }
+                    if (sep < 0) null else {
+                        val v = entry.substring(sep + 1).trim()
+                        v.takeIf { it.startsWith("[") || it.startsWith("\"") }
+                    }
+                }
+            }
         }
         else -> null
     }

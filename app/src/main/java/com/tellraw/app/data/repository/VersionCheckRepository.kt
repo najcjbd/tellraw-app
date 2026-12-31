@@ -134,38 +134,37 @@ class VersionCheckRepository @Inject constructor(
      * 使用语义化版本比较
      */
     private fun isNewVersion(currentVersion: String, latestVersion: String): Boolean {
-        try {
-            val current = parseVersion(currentVersion.removePrefix("v"))
-            val latest = parseVersion(latestVersion.removePrefix("v"))
-            
-            // 比较主版本号
-            if (latest.major > current.major) return true
-            if (latest.major < current.major) return false
-            
-            // 比较次版本号
-            if (latest.minor > current.minor) return true
-            if (latest.minor < current.minor) return false
-            
-            // 比较修订号
-            return latest.patch > current.patch
-        } catch (e: Exception) {
-            // 如果版本号格式不正确，使用字符串比较
-            return latestVersion != currentVersion
-        }
+        val current = parseVersion(currentVersion.removePrefix("v"))
+        val latest = parseVersion(latestVersion.removePrefix("v"))
+        if (current == null || latest == null) return latestVersion != currentVersion
+        if (latest.major != current.major) return latest.major > current.major
+        if (latest.minor != current.minor) return latest.minor > current.minor
+        if (latest.patch != current.patch) return latest.patch > current.patch
+        // 同核心版本：正式版 > 预发布版；预发布版之间按标签字符串比较
+        if (latest.prerelease.isEmpty() && current.prerelease.isNotEmpty()) return true
+        if (latest.prerelease.isNotEmpty() && current.prerelease.isEmpty()) return false
+        return latest.prerelease > current.prerelease
     }
     
-    private fun parseVersion(version: String): Version {
-        val parts = version.split(".")
+    private fun parseVersion(version: String): Version? {
+        val core = version.substringBefore('-').substringBefore('+').trim()
+        if (core.isEmpty()) return null
+        val parts = core.split(".")
+        if (parts.size > 3) return null
+        val nums = parts.map { it.toIntOrNull() ?: return null }
+        val prerelease = version.substringAfter('-', "").substringBefore('+', "")
         return Version(
-            major = parts.getOrNull(0)?.toIntOrNull() ?: 0,
-            minor = parts.getOrNull(1)?.toIntOrNull() ?: 0,
-            patch = parts.getOrNull(2)?.toIntOrNull() ?: 0
+            major = nums.getOrElse(0) { 0 },
+            minor = nums.getOrElse(1) { 0 },
+            patch = nums.getOrElse(2) { 0 },
+            prerelease = prerelease
         )
     }
     
     private data class Version(
         val major: Int,
         val minor: Int,
-        val patch: Int
+        val patch: Int,
+        val prerelease: String = ""
     )
 }

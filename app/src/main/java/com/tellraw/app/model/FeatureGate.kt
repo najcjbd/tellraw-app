@@ -17,7 +17,7 @@ object FeatureGate {
         EXECUTE_ITEMS_SLOT_SOURCE, // Java 26.3
         EXECUTE_SLOTS,         // Java 26.3
         EXECUTE_STOPWATCH,     // Java 1.21.11(25w41a)
-        EXECUTE_IF_FUNCTION,   // Java 1.19.4(23w31a)
+        EXECUTE_IF_FUNCTION,   // Java 1.20.2(23w31a)
         ITEM_DATA_COMPONENTS,  // Java 1.20.5
         EQUIPMENT_PREDICATE,   // Java 1.21.5
         NBT_PREDICATE,         // Java 1.13

@@ -61,4 +61,23 @@ class VanillaIdAvailabilityTest {
             "minecraft:short_grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 12, 2)))
     }
 
+
+    @Test fun correctedRenamesAnd263ColoredIds() {
+        assertEquals("minecraft:melon_slice", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:melon", VanillaIdAvailability.Edition.JAVA, item(), j(1, 13, 2)))
+        assertEquals("minecraft:snow_block", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:snow", VanillaIdAvailability.Edition.JAVA, block(), j(1, 13, 2)))
+        assertEquals("minecraft:oak_fence_gate", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:fence_gate", VanillaIdAvailability.Edition.JAVA, block(), j(1, 13, 2)))
+        assertEquals("minecraft:spawner", VanillaIdAvailability.rewriteForTarget(
+            "minecraft:mob_spawner", VanillaIdAvailability.Edition.JAVA, block(), j(1, 13, 2)))
+        // 26.3 的 ColorCollection 是 16 个带颜色 ID，不是虚构的通用 wool_slab/concrete_slab
+        assertNull(VanillaIdAvailability.issue("minecraft:white_wool", VanillaIdAvailability.Edition.JAVA, item(), j(26, 2)))
+        assertNull(VanillaIdAvailability.issue("minecraft:white_wool", VanillaIdAvailability.Edition.JAVA, item(), j(26, 3)))
+        assertTrue(VanillaIdAvailability.issue("minecraft:white_wool_slab", VanillaIdAvailability.Edition.JAVA, item(), j(26, 2))!!.notYet)
+        assertNull(VanillaIdAvailability.issue("minecraft:white_wool_slab", VanillaIdAvailability.Edition.JAVA, item(), j(26, 3)))
+        assertNull(VanillaIdAvailability.issue("minecraft:wool_slab", VanillaIdAvailability.Edition.JAVA, item(), j(26, 3)))
+        // 1.14 blocks 数据缺失版本不再误报 1.14.4
+        assertNull(VanillaIdAvailability.issue("minecraft:barrel", VanillaIdAvailability.Edition.JAVA, block(), j(1, 14)))
+    }
 }

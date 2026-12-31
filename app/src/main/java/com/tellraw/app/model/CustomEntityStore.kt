@@ -21,8 +21,28 @@ class CustomEntityStore(private val file: File) {
 
     fun load(): List<CustomEntity> = try {
         if (!file.exists()) emptyList()
-        else gson.fromJson(file.readText(), Array<CustomEntity>::class.java)?.toList() ?: emptyList()
+        else {
+            val root = com.google.gson.JsonParser.parseString(file.readText())
+            if (!root.isJsonArray) emptyList() else {
+                val clean = com.google.gson.JsonArray()
+                for (el in root.asJsonArray) {
+                    if (!el.isJsonObject) continue
+                    val obj = com.google.gson.JsonObject()
+                    for ((k, v) in el.asJsonObject.entrySet()) {
+                        if (v != null && !v.isJsonNull) obj.add(k, v)
+                    }
+                    clean.add(obj)
+                }
+                gson.fromJson(clean, Array<CustomEntity>::class.java)
+                    ?.filterNotNull()
+                    ?.filter { it.id.isNotBlank() }
+                    ?: emptyList()
+            }
+        }
     } catch (e: Exception) {
+        runCatching {
+            if (file.exists()) file.copyTo(File(file.parentFile, file.name + ".corrupt"), overwrite = true)
+        }
         emptyList()
     }
 

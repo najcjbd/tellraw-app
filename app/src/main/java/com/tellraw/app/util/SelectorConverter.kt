@@ -308,10 +308,11 @@ object SelectorConverter {
     fun convertBedrockToJava(selector: String, context: android.content.Context): SelectorConversionResult {
         val reminders = mutableListOf<String>()
         
-        // 基岩版特有选择器变量到Java版的映射
+        // 基岩版特有选择器变量到 Java 的近似映射
+        // （@c=教育版自己的智能体，@v=教育版全部智能体，@initiator=NPC 交互玩家；Java 不存在对应概念）
         val selectorMapping = mapOf(
-            "@initiator" to "@a",
-            "@c" to "@a",
+            "@initiator" to "@p",
+            "@c" to "@p",
             "@v" to "@a"
         )
         
@@ -339,8 +340,13 @@ object SelectorConverter {
             )
             wasConverted = true
         } else if (selectorVar in selectorMapping) {
-            newSelector = selectorMapping[selectorVar]!! + if (paramsPart.isNotEmpty()) "[$paramsPart]" else ""
-            reminders.add(getStringSafely(context, R.string.bedrock_selector_converted, selectorVar, selectorMapping[selectorVar]!!))
+            val mapped = selectorMapping[selectorVar]!!
+            newSelector = mapped + if (paramsPart.isNotEmpty()) "[$paramsPart]" else ""
+            reminders.add(getStringSafely(context, R.string.bedrock_selector_converted, selectorVar, mapped))
+            reminders.add(
+                "注意：基岩/教育版选择器 $selectorVar 在 Java 没有等价概念（智能体/NPC 交互玩家），" +
+                    "已按 $mapped 近似，实际选中目标可能不同"
+            )
             wasConverted = true
         }
         
@@ -1587,7 +1593,7 @@ object SelectorConverter {
             "survival" to "survival",
             "creative" to "creative",
             "adventure" to "adventure",
-            "spectator" to "survival"  // 基岩版没有旁观模式，转换为生存模式
+            "spectator" to "spectator"
         )
         
         // 先提取并保存scores参数，避免scores内部的参数名被误处理
@@ -1604,14 +1610,7 @@ object SelectorConverter {
             val negation = match.groupValues[2]  // ! 或空
             val gamemodeValue = match.groupValues[3].trim().lowercase()
 
-            if (gamemodeValue == "spectator") {
-                if (negation.isNotEmpty()) {
-                    conversionReminders.add(getStringSafely(context, R.string.java_negation_spectator_converted))
-                } else {
-                    conversionReminders.add(getStringSafely(context, R.string.java_spectator_converted, gamemodeValue))
-                }
-                "$prefix" + "m=${negation}survival"
-            } else if (gamemodeValue in javaToBedrockGamemode) {
+            if (gamemodeValue in javaToBedrockGamemode) {
                 conversionReminders.add(getStringSafely(context, R.string.java_gamemode_converted, gamemodeValue, javaToBedrockGamemode[gamemodeValue]!!))
                 "$prefix" + "m=${negation}${javaToBedrockGamemode[gamemodeValue]!!}"
             } else {
@@ -2203,7 +2202,7 @@ object SelectorConverter {
             "0" to "survival",
             "1" to "creative",
             "2" to "adventure",
-            "5" to "survival"
+            "spectator" to "spectator"
         )
 
         // 从m到gamemode的转换（基岩版到Java版）
@@ -2221,7 +2220,7 @@ object SelectorConverter {
                 val matchText = match.value
 
                 // 如果是默认模式，需要提醒用户并转换为生存模式
-                if (mValue == "default" || mValue == "d" || mValue == "5") {
+                if (mValue == "default" || mValue == "d") {
                     if (negation.isNotEmpty()) {
                         reminders.add(getStringSafely(context, R.string.bedrock_negation_default_converted))
                     } else {
@@ -2232,8 +2231,14 @@ object SelectorConverter {
                 } else if (mValue in bedrockToJavaGamemode) {
                     val replacement = "${prefix}gamemode=${negation}${bedrockToJavaGamemode[mValue]!!}"
                     result = result.replaceRange(match.range, replacement)
+                } else {
+                    reminders.add("基岩选择器参数 m=$mValue 无法映射到 Java 游戏模式，已移除该参数")
+                    result = result.replaceRange(match.range, if (prefix == ",") "" else "")
+                    if (prefix.isEmpty()) {
+                        // 移除第一个参数后清理残留逗号
+                        result = result.trimStart(',').replace(Regex(",+"), ",")
+                    }
                 }
-                // 如果不匹配，保持原值，不做任何操作
             }
         }
 
@@ -3344,6 +3349,10 @@ object SelectorConverter {
         val inventoryItems = mutableListOf<String>()  // 物品栏物品
         val enderItems = mutableListOf<String>()  // 末影箱物品（Java 的 EnderItems）
         val selectedItem = mutableListOf<String>()  // 主手物品
+        val legacyMobHandItems = mutableListOf<String>()
+        val legacyMobArmorItems = mutableListOf<String>()
+        var legacyMobHandWarned = false
+        var legacyMobArmorWarned = false
 
         for (obj in objects) {
             val params = mutableMapOf<String, String>()
@@ -3393,15 +3402,37 @@ object SelectorConverter {
             val processedQuantity = processQuantityRange(quantity, reminders, context)
             val countPart = if (processedQuantity == null) ""
                 else if (legacy) ",Count:${processedQuantity}b" else ",count:${processedQuantity}"
-            // 旧版（pre-1.20.5）没有 equipment 字段：副手/装备走 Inventory 数字槽
-            // （头盔 103b/胸甲 102b/护腿 101b/靴子 100b/副手 -106b；1.20.4 实测）。
+            // 旧版（pre-1.20.5）没有 equipment 字段：玩家副手/装备走 Inventory 数字槽
+            // （头盔 103b/胸甲 102b/护腿 101b/靴子 100b/副手 -106b；1.20.4 实测）；
+            // 非玩家生物走 HandItems / ArmorItems（列表匹配不区分具体槽位）。
             fun legacyInv(s: Int) = inventoryItems.add("{Slot:${s}b,id:\"$itemId\"$countPart}")
+            fun legacyMobHand() {
+                if (!legacyMobHandWarned) {
+                    legacyMobHandWarned = true
+                    reminders.add(
+                        "旧版（<1.20.5）非玩家没有 equipment 字段，已改用 HandItems 近似；" +
+                            "Java nbt 的列表匹配不区分主手/副手"
+                    )
+                }
+                legacyMobHandItems.add("{id:\"$itemId\"$countPart}")
+            }
+            fun legacyMobArmor() {
+                if (!legacyMobArmorWarned) {
+                    legacyMobArmorWarned = true
+                    reminders.add(
+                        "旧版（<1.20.5）非玩家没有 equipment 字段，已改用 ArmorItems 近似；" +
+                            "Java nbt 的列表匹配不区分具体护甲槽位"
+                    )
+                }
+                legacyMobArmorItems.add("{id:\"$itemId\"$countPart}")
+            }
 
             // 根据位置类型分类
             when (location) {
                 "slot.weapon.mainhand" -> when (entityKind) {
                     SelectorEntityKind.Kind.NON_PLAYER_ONLY ->
-                        equipmentItems["mainhand"] = "{id:\"$itemId\"$countPart}"
+                        if (legacy) legacyMobHand()
+                        else equipmentItems["mainhand"] = "{id:\"$itemId\"$countPart}"
                     SelectorEntityKind.Kind.PLAYER_ONLY ->
                         selectedItem.add("{id:\"$itemId\"$countPart}")
                     else -> {
@@ -3409,16 +3440,21 @@ object SelectorConverter {
                         selectedItem.add("{id:\"$itemId\"$countPart}")
                     }
                 }
-                "slot.weapon.offhand" -> if (legacy) legacyInv(-106)
-                    else equipmentItems["offhand"] = "{id:\"$itemId\"$countPart}"
-                "slot.armor.head" -> if (legacy) legacyInv(103)
-                    else equipmentItems["head"] = "{id:\"$itemId\"$countPart}"
-                "slot.armor.chest" -> if (legacy) legacyInv(102)
-                    else equipmentItems["chest"] = "{id:\"$itemId\"$countPart}"
-                "slot.armor.legs" -> if (legacy) legacyInv(101)
-                    else equipmentItems["legs"] = "{id:\"$itemId\"$countPart}"
-                "slot.armor.feet" -> if (legacy) legacyInv(100)
-                    else equipmentItems["feet"] = "{id:\"$itemId\"$countPart}"
+                "slot.weapon.offhand" -> if (legacy) {
+                    if (entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY) legacyMobHand() else legacyInv(-106)
+                } else equipmentItems["offhand"] = "{id:\"$itemId\"$countPart}"
+                "slot.armor.head" -> if (legacy) {
+                    if (entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY) legacyMobArmor() else legacyInv(103)
+                } else equipmentItems["head"] = "{id:\"$itemId\"$countPart}"
+                "slot.armor.chest" -> if (legacy) {
+                    if (entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY) legacyMobArmor() else legacyInv(102)
+                } else equipmentItems["chest"] = "{id:\"$itemId\"$countPart}"
+                "slot.armor.legs" -> if (legacy) {
+                    if (entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY) legacyMobArmor() else legacyInv(101)
+                } else equipmentItems["legs"] = "{id:\"$itemId\"$countPart}"
+                "slot.armor.feet" -> if (legacy) {
+                    if (entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY) legacyMobArmor() else legacyInv(100)
+                } else equipmentItems["feet"] = "{id:\"$itemId\"$countPart}"
                 "slot.hotbar", "slot.inventory" -> {
                     // 物品栏 → Inventory
                     // 转换规则：
@@ -3454,6 +3490,9 @@ object SelectorConverter {
                     // 没有指定位置，使用通用格式（不指定槽位）
                     inventoryItems.add("{id:\"$itemId\"$countPart}")
                 }
+                else -> {
+                    reminders.add("hasitem 的 location \"$location\" 在 Java NBT 中没有对应写法，已移除该条件对象")
+                }
             }
         }
 
@@ -3464,6 +3503,14 @@ object SelectorConverter {
         // 添加 SelectedItem (独立的nbt参数)
         if (selectedItem.isNotEmpty()) {
             nbtParams.add("nbt={SelectedItem:${selectedItem[0]}}")
+        }
+
+        // 旧版非玩家生物的 HandItems / ArmorItems（近似）
+        if (legacyMobHandItems.isNotEmpty()) {
+            nbtParams.add("nbt={HandItems:[${legacyMobHandItems.joinToString(",")}]}")
+        }
+        if (legacyMobArmorItems.isNotEmpty()) {
+            nbtParams.add("nbt={ArmorItems:[${legacyMobArmorItems.joinToString(",")}]}")
         }
 
         // 添加 equipment (独立的nbt参数)

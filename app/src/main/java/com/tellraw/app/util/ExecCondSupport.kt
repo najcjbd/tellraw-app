@@ -134,8 +134,9 @@ internal object ExecCondSupport {
      * 返回 (结果, 是否发生过改写)。花括号不配对时原样返回（不猜）。
      */
     fun rewriteLegacyTag(text: String): Pair<String, Boolean> {
-        var out = text
-        var changed = false
+        val stackCount = VersionDiff.rewriteStackCounts(text, toModern = true)
+        var out = stackCount.first
+        var changed = stackCount.second
         var searchFrom = 0
         while (true) {
             val start = VersionDiff.findLegacyTagStart(out, searchFrom) ?: break
@@ -175,8 +176,9 @@ internal object ExecCondSupport {
      * 与 [rewriteLegacyTag] 对称；用 [VersionDiff.modernComponentsToLegacyTag] 做转换。
      */
     fun rewriteModernComponents(text: String): ModernRewrite {
-        var out = text
-        var changed = false
+        val stackCount = VersionDiff.rewriteStackCounts(text, toModern = false)
+        var out = stackCount.first
+        var changed = stackCount.second
         var searchFrom = 0
         val unshaped = mutableListOf<String>()
         val unmappable = mutableListOf<String>()
@@ -922,10 +924,25 @@ internal object ExecCondSupport {
                 slotNum == null ->
                     // 未指定槽位：只测"有该物品"（不限槽位）
                     out.add(buildItemHasitem(parsed.first, parsed.second, null, null))
+                slotNum == -106 -> out.add(
+                    buildItemHasitem(parsed.first, parsed.second, "slot.weapon.offhand", "0")
+                )
+                slotNum == 100 -> out.add(
+                    buildItemHasitem(parsed.first, parsed.second, "slot.armor.feet", "0")
+                )
+                slotNum == 101 -> out.add(
+                    buildItemHasitem(parsed.first, parsed.second, "slot.armor.legs", "0")
+                )
+                slotNum == 102 -> out.add(
+                    buildItemHasitem(parsed.first, parsed.second, "slot.armor.chest", "0")
+                )
+                slotNum == 103 -> out.add(
+                    buildItemHasitem(parsed.first, parsed.second, "slot.armor.head", "0")
+                )
                 slotNum < 0 -> reminders.add("Inventory 负数槽位 $slotNum 已忽略")
                 slotNum in 0..8 -> out.add(buildItemHasitem(parsed.first, parsed.second, "slot.hotbar", "$slotNum"))
                 slotNum in 9..35 -> out.add(buildItemHasitem(parsed.first, parsed.second, "slot.inventory", "${slotNum - 9}"))
-                else -> reminders.add("Inventory 槽位 $slotNum 超出 0-35（物品栏 36 格，不含副手/装备），已忽略")
+                else -> reminders.add("Inventory 槽位 $slotNum 超出有效范围（0-35 或 -106/100-103），已忽略")
             }
         }
         return out

@@ -11,7 +11,7 @@ object KnownNbt {
      * INT = 旧目录沿用的 short 写法（写回 `xxx s`）；INT32 = 真正的 int（无后缀）。
      * 新增真 int 键请用 INT32，不要复用 INT。
      */
-    enum class Kind { BOOL, BYTE, FLOAT, DOUBLE, INT, INT32, STRING, LIST, COMPOUND }
+    enum class Kind { BOOL, BYTE, SHORT, FLOAT, DOUBLE, INT, INT32, LONG, STRING, LIST, COMPOUND }
 
     data class Spec(val key: String, val label: String, val kind: Kind, val hint: String = "")
 
@@ -51,11 +51,12 @@ object KnownNbt {
                 t.equals("false", true) || t == "0" -> "0b"
                 else -> null
             }
-            Kind.BYTE -> t.toLongOrNull()?.let { "${it}b" } ?: "\"$t\""
-            Kind.INT -> t.toLongOrNull()?.let { "${it}s" } ?: "\"$t\""
-            Kind.INT32 -> t.toLongOrNull()?.toString() ?: "\"$t\""
-            Kind.FLOAT -> t.toDoubleOrNull()?.let { "${it}f" } ?: "\"$t\""
-            Kind.DOUBLE -> t.toDoubleOrNull()?.let { "${it}d" } ?: "\"$t\""
+            Kind.BYTE -> t.toLongOrNull()?.takeIf { it in Byte.MIN_VALUE..Byte.MAX_VALUE }?.let { "${it}b" }
+            Kind.SHORT, Kind.INT -> t.toLongOrNull()?.takeIf { it in Short.MIN_VALUE..Short.MAX_VALUE }?.let { "${it}s" }
+            Kind.INT32 -> t.toLongOrNull()?.takeIf { it in Int.MIN_VALUE..Int.MAX_VALUE }?.toString()
+            Kind.LONG -> t.toLongOrNull()?.let { "${it}L" }
+            Kind.FLOAT -> t.toDoubleOrNull()?.takeIf { it.isFinite() && kotlin.math.abs(it) <= Float.MAX_VALUE }?.let { it.toFloat().toString() + "f" }
+            Kind.DOUBLE -> t.toDoubleOrNull()?.takeIf { it.isFinite() }?.let { "${it}d" }
             Kind.STRING -> "\"" + t.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
             Kind.LIST ->
                 if (SnbtLite.parseValue(t) is SnbtLite.Value.ListV) t else null
@@ -127,10 +128,20 @@ object KnownNbt {
             }
         }
         val knownParts = mutableListOf<String>()
+        val originalKnown = com.tellraw.app.util.ExecCondSupport.splitTopLevel(body, ',').associate { part ->
+            val key = part.substringBefore(':').substringBefore('=').trim().removeSurrounding("\"")
+            key to part.trim()
+        }
         for (spec in specs) {
             val v = quick[spec.key].orEmpty()
             if (v.isNotBlank()) {
-                nbtTextOf(spec, v)?.let { knownParts.add("${spec.key}:$it") }
+                val encoded = nbtTextOf(spec, v)
+                if (encoded != null) knownParts.add("${spec.key}:$encoded")
+                else originalKnown[spec.key]?.let { knownParts.add(it) }
+            } else {
+                // 空值仍按“移除该键”处理；但原本就是空字符串值的键保留，避免仅改别的字段时意外删除
+                val orig = originalKnown[spec.key]
+                if (orig != null && Regex(":\\s*\"\"$").containsMatchIn(orig)) knownParts.add(orig)
             }
         }
         return (unknownParts + knownParts)

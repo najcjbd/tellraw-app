@@ -143,9 +143,38 @@ object SelectorEvaluator {
         var limit: Int? = null
         var sort: String? = null
         var invalidLimit = false
+        var invalidSelector = false
         val javaSelector = target?.edition == VersionSpec.Edition.JAVA ||
             (target == null && edition != "bedrock")
         val preHandled = setOf("x", "y", "z", "dx", "dy", "dz", "distance", "r", "rm", "limit", "sort", "c")
+        fun parseRangeStrict(raw: String): Pair<Double?, Double?>? {
+            val t = raw.trim()
+            if (t.isEmpty()) return null
+            val idx = t.indexOf("..")
+            if (idx < 0) {
+                val n = t.toDoubleOrNull() ?: return null
+                return n to n
+            }
+            if (t.indexOf("..", idx + 2) >= 0) return null
+            val aText = t.substring(0, idx).trim()
+            val bText = t.substring(idx + 2).trim()
+            val a = if (aText.isEmpty()) null else (aText.toDoubleOrNull() ?: return null)
+            val b = if (bText.isEmpty()) null else (bText.toDoubleOrNull() ?: return null)
+            if (a == null && b == null) return null
+            return a to b
+        }
+        fun parseCoordStrict(raw: String, base: Double): Double? {
+            val t = raw.trim()
+            return when {
+                t == "~" -> base
+                t.startsWith("~") -> t.substring(1).toDoubleOrNull()?.let { base + it }
+                else -> t.toDoubleOrNull()
+            }
+        }
+        fun invalid(selectorPart: String, value: String, reason: String) {
+            notes.add("${selectorPart}=$value 无效（$reason），该选择器不会匹配任何实体")
+            invalidSelector = true
+        }
         // 这些是选择器级参数，必须只解析一次；放在逐候选过滤里会把 ~ 坐标/半径/limit 累积到每个实体。
         for (p in params) {
             val i = ExecCondSupport.indexOfTopLevel(p, '=')
@@ -153,36 +182,101 @@ object SelectorEvaluator {
             val key = p.substring(0, i).trim()
             val value = p.substring(i + 1).trim().removeSurrounding("\"")
             when (key) {
-                "x" -> ox = coord(value, ox)
-                "y" -> oy = coord(value, oy)
-                "z" -> oz = coord(value, oz)
-                "dx" -> dx = value.toDoubleOrNull()
-                "dy" -> dy = value.toDoubleOrNull()
-                "dz" -> dz = value.toDoubleOrNull()
-                "distance" -> { val (a, b) = parseRange(value); minDist = a; maxDist = b }
+                "x" -> {
+                    val v = parseCoordStrict(value, ox)
+                    if (v == null) invalid("x", value, "需要数字或 ~") else ox = v
+                }
+                "y" -> {
+                    val v = parseCoordStrict(value, oy)
+                    if (v == null) invalid("y", value, "需要数字或 ~") else oy = v
+                }
+                "z" -> {
+                    val v = parseCoordStrict(value, oz)
+                    if (v == null) invalid("z", value, "需要数字或 ~") else oz = v
+                }
+                "dx" -> {
+                    val v = value.toDoubleOrNull()
+                    if (v == null) invalid("dx", value, "需要数字") else dx = v
+                }
+                "dy" -> {
+                    val v = value.toDoubleOrNull()
+                    if (v == null) invalid("dy", value, "需要数字") else dy = v
+                }
+                "dz" -> {
+                    val v = value.toDoubleOrNull()
+                    if (v == null) invalid("dz", value, "需要数字") else dz = v
+                }
+                "distance" -> {
+                    val r = parseRangeStrict(value)
+                    if (r == null || (r.first ?: 0.0) < 0.0 || (r.second ?: 0.0) < 0.0) {
+                        invalid("distance", value, "需要非负数字或 a..b 区间")
+                    } else {
+                        minDist = r.first
+                        maxDist = r.second
+                    }
+                }
                 "r" -> {
                     if (javaSelector) notes.add("r= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按距离近似")
-                    maxDist = value.toDoubleOrNull()
+                    val v = value.toDoubleOrNull()
+                    if (v == null || v < 0.0) invalid("r", value, "需要非负数字") else maxDist = v
                 }
                 "rm" -> {
                     if (javaSelector) notes.add("rm= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按距离近似")
-                    minDist = value.toDoubleOrNull()
+                    val v = value.toDoubleOrNull()
+                    if (v == null || v < 0.0) invalid("rm", value, "需要非负数字") else minDist = v
                 }
                 "limit" -> {
-                    val n = value.toIntOrNull()
-                    if (n == null || n < 1) {
-                        notes.add("limit=$value 无效（Java 要求正整数，最小 1），该选择器不会匹配任何实体")
-                        invalidLimit = true
-                    } else limit = n
+                    if (!javaSelector) {
+                        notes.add("limit= 是 Java 选择器参数；基岩目标不支持（会解析失败）")
+                        invalidSelector = true
+                    } else {
+                        val n = value.toIntOrNull()
+                        if (n == null || n < 1) {
+                            notes.add("limit=$value 无效（Java 要求正整数，最小 1），该选择器不会匹配任何实体")
+                            invalidLimit = true
+                        } else limit = n
+                    }
                 }
-                "sort" -> sort = value
+                "sort" -> {
+                    if (!javaSelector) {
+                        notes.add("sort= 是 Java 选择器参数；基岩目标不支持（会解析失败）")
+                        invalidSelector = true
+                    } else if (value !in setOf("nearest", "furthest", "random", "arbitrary")) {
+                        notes.add("sort=$value 无效（仅支持 nearest/furthest/random/arbitrary），该选择器不会匹配任何实体")
+                        invalidSelector = true
+                    } else {
+                        sort = value
+                    }
+                }
                 "c" -> {
                     if (javaSelector) notes.add("c= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按最近/最远近似")
                     val n = value.toIntOrNull()
-                    if (n != null) {
+                    if (n == null || n == 0) {
+                        notes.add("c=$value 无效（基岩要求非零整数），该选择器不会匹配任何实体")
+                        invalidSelector = true
+                    } else {
                         limit = kotlin.math.abs(n)
                         sort = if (n < 0) "furthest" else "nearest"
                     }
+                }
+            }
+        }
+        // 其余数值型参数在筛选前校验；非法值在真实游戏中会让命令解析失败。
+        for (p in params) {
+            val i = ExecCondSupport.indexOfTopLevel(p, '=')
+            if (i < 0) continue
+            val key = p.substring(0, i).trim()
+            val value = p.substring(i + 1).trim().removeSurrounding("\"")
+            when (key) {
+                "level" -> if (parseRangeStrict(value) == null) invalid("level", value, "需要数字或 a..b 区间")
+                "x_rotation", "y_rotation" -> if (parseRangeStrict(value) == null) invalid(key, value, "需要数字或 a..b 区间")
+                "rx", "ry", "rxm", "rym" -> {
+                    val err = if (".." in value) parseRangeStrict(value) == null else value.toDoubleOrNull() == null
+                    if (err) invalid(key, value, "需要数字或 a..b 区间")
+                }
+                "scores" -> validateScores(value)?.let {
+                    notes.add(it)
+                    invalidSelector = true
                 }
             }
         }
@@ -421,7 +515,7 @@ object SelectorEvaluator {
             }
         }
 
-        if (invalidLimit) return Result(emptyList(), notes.distinct())
+        if (invalidLimit || invalidSelector) return Result(emptyList(), notes.distinct())
 
         // 4) 排序 + 数量
         val sorted = when (sort ?: defaultSort(base)) {
@@ -530,6 +624,30 @@ object SelectorEvaluator {
         return true
     }
 
+    /** 校验 scores 参数中每个值是否为合法单值或区间；返回错误提示或 null。 */
+    private fun validateScores(value: String): String? {
+        val body = value.removeSurrounding("{", "}")
+        for (entry in ExecCondSupport.splitTopLevel(body, ',')) {
+            val e = entry.trim()
+            if (e.isEmpty()) continue
+            val i = ExecCondSupport.indexOfTopLevel(e, '=')
+            if (i <= 0) return "scores 条目 \"$e\" 缺少 =，该选择器不会匹配任何实体"
+            val key = e.substring(0, i).trim()
+            val raw0 = e.substring(i + 1).trim()
+            val raw = if (raw0.startsWith("!")) raw0.substring(1).trim() else raw0
+            if (key.isEmpty() || raw.isEmpty()) return "scores 条目 \"$e\" 不完整，该选择器不会匹配任何实体"
+            val ok = if (".." in raw) {
+                val idx = raw.indexOf("..")
+                raw.indexOf("..", idx + 2) < 0 &&
+                    (raw.substring(0, idx).trim().isEmpty() || raw.substring(0, idx).trim().toIntOrNull() != null) &&
+                    (raw.substring(idx + 2).trim().isEmpty() || raw.substring(idx + 2).trim().toIntOrNull() != null) &&
+                    (raw.substring(0, idx).trim().isNotEmpty() || raw.substring(idx + 2).trim().isNotEmpty())
+            } else raw.toIntOrNull() != null
+            if (!ok) return "scores 的 $key=$raw0 不是合法整数或区间，该选择器不会匹配任何实体"
+        }
+        return null
+    }
+
     /** 分数值：单值或 `a..b` 区间。 */
     private fun scoreInRange(score: Int, raw: String): Boolean {
         val v = raw.trim()
@@ -550,9 +668,13 @@ object SelectorEvaluator {
             "s", "0", "survival" -> "survival"
             "c", "1", "creative" -> "creative"
             "a", "2", "adventure" -> "adventure"
-            "d", "5", "spectator" -> "spectator"
+            "spectator" -> "spectator"
+            "default", "d", "5" -> {
+                notes.add("gamemode/m=$raw（基岩 default/默认模式）在网格中按生存模式近似")
+                "survival"
+            }
             else -> {
-                notes.add("gamemode=$raw 无法识别，已忽略")
+                notes.add("gamemode=$raw 无法识别，已按未参与筛选处理")
                 return null
             }
         }
@@ -604,18 +726,33 @@ object SelectorEvaluator {
         return ok
     }
 
-    /** 网格物品 -> NBT 物品堆栈（id/count + 可选的 damage 组件）。 */
-    private fun itemNbt(item: GridItem): Map<String, SnbtLite.Value> {
-        val m = linkedMapOf<String, SnbtLite.Value>(
-            "id" to SnbtLite.Value.Str(item.id),
-            "count" to SnbtLite.Value.Num(item.count.toDouble())
-        )
-        val comps = linkedMapOf<String, SnbtLite.Value>()
-        if (item.damage != null && item.damage > 0) {
-            comps["minecraft:damage"] = SnbtLite.Value.Num(item.damage.toDouble())
+    /** 网格物品 -> NBT 物品堆栈（按目标版本使用 1.20.5+ 组件或旧 Count/tag 形状）。 */
+    private fun itemNbt(item: GridItem, modernStack: Boolean = true): Map<String, SnbtLite.Value> {
+        val m = linkedMapOf<String, SnbtLite.Value>()
+        m["id"] = SnbtLite.Value.Str(item.id)
+        if (modernStack) {
+            m["count"] = SnbtLite.Value.Num(item.count.toDouble())
+            val comps = linkedMapOf<String, SnbtLite.Value>()
+            if (item.damage != null && item.damage > 0) {
+                comps["minecraft:damage"] = SnbtLite.Value.Num(item.damage.toDouble())
+            }
+            comps.putAll(item.components)
+            if (comps.isNotEmpty()) m["components"] = SnbtLite.Value.Compound(comps)
+        } else {
+            m["Count"] = SnbtLite.Value.Num(item.count.toDouble())
+            val tag = linkedMapOf<String, SnbtLite.Value>()
+            if (item.damage != null && item.damage > 0) {
+                tag["Damage"] = SnbtLite.Value.Num(item.damage.toDouble())
+            }
+            for ((k, v) in item.components) {
+                when (val key = k.removePrefix("minecraft:")) {
+                    "damage" -> tag["Damage"] = v
+                    "custom_data" -> (v as? SnbtLite.Value.Compound)?.map?.let { tag.putAll(it) }
+                    else -> tag[key] = v
+                }
+            }
+            if (tag.isNotEmpty()) m["tag"] = SnbtLite.Value.Compound(tag)
         }
-        comps.putAll(item.components)
-        if (comps.isNotEmpty()) m["components"] = SnbtLite.Value.Compound(comps)
         return m
     }
 
@@ -626,8 +763,10 @@ object SelectorEvaluator {
         }
 
     private fun effectiveNbt(e: GridEntity, target: VersionSpec? = null): Map<String, SnbtLite.Value> {
-        val modernEquipment = target == null ||
-            (target.edition == VersionSpec.Edition.JAVA && target.atLeast(1, 21, 5))
+        val javaTarget = target != null && target != VersionSpec.LATEST &&
+            target.edition == VersionSpec.Edition.JAVA
+        val modernEquipment = !javaTarget || target!!.atLeast(1, 21, 5)
+        val modernStack = !javaTarget || target!!.atLeast(1, 20, 5)
         val m = linkedMapOf<String, SnbtLite.Value>()
         m["id"] = SnbtLite.Value.Str(e.id)
         if (e.tags.isNotEmpty()) {
@@ -670,7 +809,7 @@ object SelectorEvaluator {
             val slots = linkedMapOf<Int, GridItem>()
             for ((slot, item) in e.items) {
                 if (slot == "weapon.mainhand") continue
-                val n = inventorySlotNumber(slot) ?: continue
+                val n = inventorySlotNumber(slot, legacyArmorSlots = !modernEquipment) ?: continue
                 slots.putIfAbsent(n, item)
             }
             // 实测：玩家选中快捷栏会同时出现在 SelectedItem 与 Inventory；显式 inventory/hotbar 优先。
@@ -678,7 +817,7 @@ object SelectorEvaluator {
             for ((n, item) in slots) {
                 inv.add(
                     SnbtLite.Value.Compound(
-                        itemNbt(item) + mapOf("Slot" to SnbtLite.Value.Num(n.toDouble()))
+                        itemNbt(item, modernStack) + mapOf("Slot" to SnbtLite.Value.Num(n.toDouble()))
                     )
                 )
             }
@@ -687,11 +826,11 @@ object SelectorEvaluator {
 
         e.items["weapon.mainhand"]?.let { item ->
             // 实测 26.2/26.3：玩家主手在 SelectedItem；非玩家主手在 equipment.mainhand。
-            if (e.isPlayer) m["SelectedItem"] = SnbtLite.Value.Compound(itemNbt(item))
+            if (e.isPlayer) m["SelectedItem"] = SnbtLite.Value.Compound(itemNbt(item, modernStack))
         }
         if (!modernEquipment && !e.isPlayer) {
             fun slotValue(slot: String): SnbtLite.Value =
-                e.items[slot]?.let { SnbtLite.Value.Compound(itemNbt(it)) }
+                e.items[slot]?.let { SnbtLite.Value.Compound(itemNbt(it, modernStack)) }
                     ?: SnbtLite.Value.Compound(emptyMap())
             m["HandItems"] = SnbtLite.Value.ListV(
                 listOf(slotValue("weapon.mainhand"), slotValue("weapon.offhand"))
@@ -702,7 +841,7 @@ object SelectorEvaluator {
                     slotValue("armor.chest"), slotValue("armor.head")
                 )
             )
-        } else {
+        } else if (modernEquipment) {
             val eq = linkedMapOf<String, SnbtLite.Value>()
             for ((slot, item) in e.items) {
                 val key = when (slot) {
@@ -715,7 +854,7 @@ object SelectorEvaluator {
                     else -> null
                 } ?: continue
                 if (e.isPlayer && slot == "weapon.mainhand") continue
-                eq[key] = SnbtLite.Value.Compound(itemNbt(item))
+                eq[key] = SnbtLite.Value.Compound(itemNbt(item, modernStack))
             }
             if (eq.isNotEmpty()) m["equipment"] = SnbtLite.Value.Compound(eq)
         }
@@ -740,11 +879,16 @@ object SelectorEvaluator {
         return shift(slot)
     }
 
-    /** 玩家 Inventory 数字槽：只映射 hotbar/inventory 与主手（Slot 0）；装备走 equipment。 */
-    private fun inventorySlotNumber(slot: String): Int? = when {
+    /** 玩家 Inventory 数字槽：hotbar/inventory 与主手（Slot 0）；旧版装备/副手也在 Inventory 数字槽。 */
+    private fun inventorySlotNumber(slot: String, legacyArmorSlots: Boolean): Int? = when {
         slot == "weapon.mainhand" -> 0
         slot.startsWith("hotbar.") || slot.startsWith("inventory.") ->
             slot.substringAfterLast('.').toIntOrNull()
+        legacyArmorSlots && slot == "weapon.offhand" -> -106
+        legacyArmorSlots && slot == "armor.feet" -> 100
+        legacyArmorSlots && slot == "armor.legs" -> 101
+        legacyArmorSlots && slot == "armor.chest" -> 102
+        legacyArmorSlots && slot == "armor.head" -> 103
         else -> null
     }
 

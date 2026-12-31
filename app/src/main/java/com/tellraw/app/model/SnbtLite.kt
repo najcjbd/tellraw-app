@@ -41,14 +41,37 @@ object SnbtLite {
         null
     }
 
-    /** 宽松解析：允许未加引号的命名空间键（minecraft:custom_data）。 */
+    /** 宽松解析：允许未加引号的命名空间键（minecraft:custom_data）；不会改写引号内的字符串。 */
     fun parseCompoundLenient(text: String): Map<String, Value>? {
         parseCompoundBody(text)?.let { return it }
-        val fixed = text.replace(
-            Regex("([{,])\\s*([A-Za-z0-9_]+:[A-Za-z0-9_]+)\\s*:"),
-            "$1\"$2\":"
-        )
-        return parseCompoundBody(fixed)
+        val sb = StringBuilder()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'') {
+                val q = c
+                sb.append(c); i++
+                while (i < text.length) {
+                    val ch = text[i]
+                    sb.append(ch); i++
+                    if (ch == '\\' && i < text.length) { sb.append(text[i]); i++; continue }
+                    if (ch == q) break
+                }
+                continue
+            }
+            val prev = if (i == 0) null else text[i - 1]
+            val boundary = prev == null || prev == '{' || prev == ',' || prev.isWhitespace()
+            if (boundary && (c.isLetterOrDigit() || c == '_' || c == '.')) {
+                val m = Regex("""([A-Za-z0-9_.-]+):([A-Za-z0-9_./-]+)\s*:""").find(text, i)
+                if (m != null && m.range.first == i) {
+                    sb.append('"').append(m.groupValues[1]).append(':').append(m.groupValues[2]).append("\":")
+                    i = m.range.last + 1
+                    continue
+                }
+            }
+            sb.append(c); i++
+        }
+        return parseCompoundBody(sb.toString())
     }
 
     /** 解析 compound 的**内容**（不带外层花括号）。 */
@@ -82,16 +105,25 @@ object SnbtLite {
             val a = actual as? Value.ListV ?: return false
             // 空列表查询只匹配空列表；否则 query.items.all {} 会对任意列表恒真。
             if (query.items.isEmpty()) return a.items.isEmpty()
-            val used = BooleanArray(a.items.size)
-            query.items.all { q ->
-                var found = false
-                for (i in a.items.indices) {
-                    if (!used[i] && matches(q, a.items[i], itemContext)) {
-                        used[i] = true; found = true; break
+            if (query.items.size > a.items.size) return false
+            // 二分图最大匹配：列表匹配与顺序无关，贪心会因“宽泛项先占用精确项”误判 false。
+            val matchOfActual = IntArray(a.items.size) { -1 }
+            fun augment(qi: Int, seen: BooleanArray): Boolean {
+                val q = query.items[qi]
+                for (ai in a.items.indices) {
+                    if (seen[ai] || !matches(q, a.items[ai], itemContext)) continue
+                    seen[ai] = true
+                    if (matchOfActual[ai] == -1 || augment(matchOfActual[ai], seen)) {
+                        matchOfActual[ai] = qi
+                        return true
                     }
                 }
-                found
+                return false
             }
+            for (qi in query.items.indices) {
+                if (!augment(qi, BooleanArray(a.items.size))) return false
+            }
+            true
         }
         is Value.Num -> when (actual) {
             is Value.Num -> kotlin.math.abs(query.v - actual.v) < 1e-9

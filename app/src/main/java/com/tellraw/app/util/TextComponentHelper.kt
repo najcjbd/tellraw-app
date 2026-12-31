@@ -103,8 +103,14 @@ object TextComponentHelper {
             }
             if (bold == true) sb.append("§l")
             if (italic == true) sb.append("§o")
-            if (underlined == true) sb.append("§n")
-            if (strikethrough == true) sb.append("§m")
+            if (underlined == true) {
+                // 基岩版 §n 是 material_copper 颜色，不是下划线格式
+                warnings?.add("基岩版不支持 rawtext 下划线格式（§n 在基岩版是颜色代码），已忽略 underlined")
+            }
+            if (strikethrough == true) {
+                // 基岩版 §m 是 material_redstone 颜色，不是删除线格式
+                warnings?.add("基岩版不支持 rawtext 删除线格式（§m 在基岩版是颜色代码），已忽略 strikethrough")
+            }
             if (obfuscated == true) sb.append("§k")
             return sb.toString()
         }
@@ -498,6 +504,13 @@ object TextComponentHelper {
         }
 
         val edit = diffTextEdit(oldPlainText, newPlainText)
+        // 在开头插入文本且第一个组件不是 TEXT（如 translate/selector）：新建 TEXT 放在前面，
+        // 不能把字符写进 translation key 或选择器内容里。
+        if (edit.removedLength == 0 && edit.start == 0 && edit.insertedText.isNotEmpty() &&
+            oldComponents.first().type != ComponentType.TEXT
+        ) {
+            return listOf(TextComponent(ComponentType.TEXT, edit.insertedText)) + oldComponents
+        }
         val seg: Seg = if (edit.removedLength == 0) {
             val insertAt = edit.start
             segments.lastOrNull { it.start < insertAt && insertAt <= it.end }
@@ -2435,7 +2448,18 @@ object TextComponentHelper {
             }
         }
         spec?.get("interpret")?.takeIf { it.isJsonPrimitive }?.asBoolean?.let { target["interpret"] = it }
-        spec?.get("separator")?.takeIf { it.isJsonPrimitive }?.asString?.let { target["separator"] = it }
+        spec?.get("separator")?.let { sep ->
+            if (sep.isJsonPrimitive) {
+                val raw = sep.asString
+                if (raw.startsWith("{") || raw.startsWith("[")) {
+                    runCatching { com.google.gson.JsonParser.parseString(raw) }.getOrNull()
+                        ?.let { target["separator"] = it }
+                        ?: run { target["separator"] = raw }
+                } else target["separator"] = raw
+            } else if (sep.isJsonObject || sep.isJsonArray) {
+                target["separator"] = sep
+            }
+        }
     }
         
     /**
@@ -3123,8 +3147,8 @@ object TextComponentHelper {
         }
         if (flag("bold")) sb.append("§l")
         if (flag("italic")) sb.append("§o")
-        if (flag("underlined")) sb.append("§n")
-        if (flag("strikethrough")) sb.append("§m")
+        if (flag("underlined")) warnings?.add("基岩版不支持下划线格式（§n 在基岩版是颜色代码），已忽略 underlined")
+        if (flag("strikethrough")) warnings?.add("基岩版不支持删除线格式（§m 在基岩版是颜色代码），已忽略 strikethrough")
         if (flag("obfuscated")) sb.append("§k")
         return sb.toString()
     }

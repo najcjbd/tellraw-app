@@ -110,4 +110,17 @@ class GridEntityStoreTest {
         file.writeText("not json")
         assertTrue(GridEntityStore(file).load().isEmpty())
     }
+
+    @Test
+    fun nullJsonElementsAndMixedCaseIdsAreSanitized() {
+        val dir = Files.createTempDirectory("gridnull").toFile()
+        val f = File(dir, "entities.json")
+        f.writeText("""[null,{"uid":"u1","id":" Zombie ","name":null},{"uid":"u2","id":"minecraft:player"}]""")
+        val list = GridEntityStore(f).load()
+        assertEquals(2, list.size)
+        assertEquals("minecraft:zombie", list[0].toGridEntity().id)
+        val cf = File(dir, "custom.json")
+        cf.writeText("""[null,{"id":"p1","displayName":"Steve"}]""")
+        assertEquals(1, CustomEntityStore(cf).load().size)
+    }
 }

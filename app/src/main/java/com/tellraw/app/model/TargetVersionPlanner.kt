@@ -67,13 +67,14 @@ object TargetVersionPlanner {
      */
     fun featuresUsedBy(selector: String?, executePrefix: String?): Set<FeatureGate.Feature> {
         val used = linkedSetOf<FeatureGate.Feature>()
-        val sel = selector?.trim().orEmpty()
-        if (sel.isNotEmpty()) {
-            val base = sel.substringBefore('[').substringBefore(' ').trim()
+        fun scanSelector(sel: String) {
+            val s = sel.trim()
+            if (s.isEmpty() || !s.startsWith("@")) return
+            val base = s.substringBefore('[').substringBefore(' ').trim()
             if (base == "@n") used.add(FeatureGate.Feature.AT_N)
-            val open = sel.indexOf('[')
-            if (open >= 0 && sel.endsWith("]")) {
-                val body = sel.substring(open + 1, sel.length - 1)
+            val open = s.indexOf('[')
+            if (open >= 0 && s.endsWith("]")) {
+                val body = s.substring(open + 1, s.length - 1)
                 for (part in splitTopLevelParams(body)) {
                     val key = part.substringBefore('=').trim()
                     when (key) {
@@ -85,12 +86,20 @@ object TargetVersionPlanner {
                 }
             }
         }
+        scanSelector(selector?.trim().orEmpty())
         if (!executePrefix.isNullOrBlank()) {
             val tokens = topLevelTokens(executePrefix)
+            for (t in tokens) if (t.startsWith("@")) scanSelector(t)
             for (i in 0 until tokens.size - 1) {
                 if (!tokens[i].equals("if", true) && !tokens[i].equals("unless", true)) continue
                 when (tokens[i + 1].lowercase()) {
-                    "items" -> used.add(FeatureGate.Feature.EXECUTE_ITEMS)
+                    "items" -> {
+                        used.add(FeatureGate.Feature.EXECUTE_ITEMS)
+                        val slots = tokens.getOrNull(i + 4)
+                        if (slots != null && slots.trimStart().startsWith("{")) {
+                            used.add(FeatureGate.Feature.EXECUTE_ITEMS_SLOT_SOURCE)
+                        }
+                    }
                     "stopwatch" -> used.add(FeatureGate.Feature.EXECUTE_STOPWATCH)
                     "slots" -> used.add(FeatureGate.Feature.EXECUTE_SLOTS)
                     "function" -> used.add(FeatureGate.Feature.EXECUTE_IF_FUNCTION)

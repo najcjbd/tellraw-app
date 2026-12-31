@@ -59,6 +59,7 @@ fun MainScreen(
     
     val selectorInput by viewModel.selectorInput.collectAsState()
     val messageInput by viewModel.messageInput.collectAsState()
+    val messageMarkers by viewModel.messageInputWithMarkers.collectAsState()
     val simpleTranslateNesting by viewModel.simpleTranslateNesting.collectAsState()
     val chainAnchorEnabled by viewModel.chainAnchorEnabled.collectAsState()
     var showSimpleTranslateGroups by rememberSaveable { mutableStateOf(false) }
@@ -120,18 +121,34 @@ fun MainScreen(
         stateSaver = androidx.compose.ui.text.input.TextFieldValue.Saver
     ) { mutableStateOf(androidx.compose.ui.text.input.TextFieldValue(messageInput)) }
     
-    // 进程重建后 TextFieldValue 由 rememberSaveable 恢复，而 ViewModel 是空的：
-    // 首次把恢复的文本回填给 ViewModel，不能让 LaunchedEffect 用空 messageInput 把它清掉。
-    var restoredMessagePending by rememberSaveable { mutableStateOf(true) }
-    LaunchedEffect(messageInput) {
-        if (restoredMessagePending) {
-            restoredMessagePending = false
+    // 进程重建后 TextFieldValue / 选择器 / 组件标记由 rememberSaveable 恢复，而 ViewModel 是空的：
+    // 首次回填草稿，不能让 LaunchedEffect 用空值把它清掉，也不能把带组件的消息压平成纯文本。
+    var savedSelector by rememberSaveable { mutableStateOf(selectorInput) }
+    var savedMarkers by rememberSaveable { mutableStateOf(messageMarkers) }
+    var restoredDraftPending by rememberSaveable { mutableStateOf(true) }
+    LaunchedEffect(Unit) {
+        if (restoredDraftPending) {
+            restoredDraftPending = false
             val restoredText = messageTextFieldValue.value.text
-            if (messageInput.isEmpty() && restoredText.isNotEmpty()) {
-                viewModel.updateMessage(restoredText)
-                return@LaunchedEffect
+            val targetSelector = if (selectorInput.isEmpty()) savedSelector else selectorInput
+            val targetMarkers = if (messageMarkers.isEmpty()) savedMarkers else messageMarkers
+            val needSelector = selectorInput.isEmpty() && targetSelector.isNotEmpty()
+            val needMarkers = messageMarkers.isEmpty() && targetMarkers.isNotEmpty()
+            val needText = messageInput.isEmpty() && messageMarkers.isEmpty() && targetMarkers.isEmpty() &&
+                restoredText.isNotEmpty()
+            if (needSelector || needMarkers || needText) {
+                viewModel.restoreDraft(targetSelector, targetMarkers)
+                if (needText) viewModel.updateMessage(restoredText)
             }
         }
+    }
+    LaunchedEffect(selectorInput, messageMarkers) {
+        if (!restoredDraftPending) {
+            savedSelector = selectorInput
+            savedMarkers = messageMarkers
+        }
+    }
+    LaunchedEffect(messageInput) {
         if (messageTextFieldValue.value.text != messageInput) {
             // 保持当前的光标位置（如果可能的话）
             val currentCursorPosition = messageTextFieldValue.value.selection.start
@@ -271,7 +288,7 @@ fun MainScreen(
     // 历史记录对话框
     if (isLandscape && (showSettingsDialog.value || showHistoryDialog.value ||
             showStorageSettingsDialog || showFilenameDialog != null || showFileExistsDialog != null ||
-            showMNDialog != null)
+            showMNDialog != null || showDirectoryPickerDialog.value)
     ) {
         // 横屏面板不是 Dialog；用可点击遮罩拦住背后输入。
         Box(
@@ -285,6 +302,7 @@ fun MainScreen(
                     viewModel.hideFilenameDialog()
                     viewModel.hideFileExistsDialog()
                     if (showMNDialog != null) viewModel.dismissMNDialog()
+                    showDirectoryPickerDialog.value = false
                 }
         )
     }
@@ -452,6 +470,7 @@ fun MainScreen(
     BackHandler(enabled = showFilenameDialog != null) { viewModel.hideFilenameDialog() }
     BackHandler(enabled = showFileExistsDialog != null) { viewModel.hideFileExistsDialog() }
     BackHandler(enabled = showMNDialog != null) { viewModel.dismissMNDialog() }
+    BackHandler(enabled = showDirectoryPickerDialog.value) { showDirectoryPickerDialog.value = false }
 
     if (showSimpleTranslateGroups) {
         SimpleTranslateGroupDialog(

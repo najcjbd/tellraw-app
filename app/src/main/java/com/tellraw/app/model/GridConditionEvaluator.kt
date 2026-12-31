@@ -1355,9 +1355,9 @@ object GridConditionEvaluator {
             val fz = cos(yawRad) * cos(pitchRad)
             val lx = cos(yawRad)
             val lz = sin(yawRad)
-            val ux = sin(yawRad) * sin(pitchRad)
+            val ux = -sin(yawRad) * sin(pitchRad)
             val uy = cos(pitchRad)
-            val uz = -cos(yawRad) * sin(pitchRad)
+            val uz = cos(yawRad) * sin(pitchRad)
             return Triple(
                 floor(origin.first + left * lx + up * ux + forward * fx).toInt(),
                 floor(baseY + up * uy + forward * fy).toInt(),

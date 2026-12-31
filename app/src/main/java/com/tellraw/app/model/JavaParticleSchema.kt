@@ -179,10 +179,10 @@ object JavaParticleSchema {
                 when (val bs = map["block_state"]) {
                     is SnbtLite.Value.Str -> if (bs.v.isBlank()) errors.add("$type 的 block_state 不能为空")
                     is SnbtLite.Value.Compound -> {
-                        // 26.3 实测：方块状态复合使用 {id:"minecraft:stone"}（不再接受旧 Name）
-                        val id = (bs.map["id"] ?: bs.map["Id"]) as? SnbtLite.Value.Str
+                        // 26.3 实测：方块状态复合使用 {id:"minecraft:stone"}（不再接受旧 Name/Id）
+                        val id = bs.map["id"] as? SnbtLite.Value.Str
                         if (id == null || id.v.isBlank()) errors.add("$type 的 block_state 复合缺少 id")
-                        val props = bs.map["properties"] ?: bs.map["Properties"]
+                        val props = bs.map["properties"]
                         if (props != null && props !is SnbtLite.Value.Compound) {
                             errors.add("$type 的 block_state.properties 必须是复合")
                         }
@@ -221,7 +221,7 @@ object JavaParticleSchema {
                 when (val item = map["item"]) {
                     is SnbtLite.Value.Str -> if (item.v.isBlank()) errors.add("$type 的 item 不能为空")
                     is SnbtLite.Value.Compound -> {
-                        val id = (item.map["id"] ?: item.map["Id"]) as? SnbtLite.Value.Str
+                        val id = item.map["id"] as? SnbtLite.Value.Str
                         if (id == null || id.v.isBlank()) errors.add("$type 的 item 复合缺少 id")
                     }
                     null -> errors.add("$type 缺少 item（物品 ID 或 {id:...}）")

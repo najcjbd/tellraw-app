@@ -759,12 +759,12 @@ class SelectorConverterTest {
 
     @Test
     fun testSelectorConversion_1() {
-        // 基岩版到Java版：@c -> @a
+        // 基岩版到Java版：@c（教育版自己的智能体）无法精确表达，近似为单个最近玩家 @p
         val bedrockSelector = "@c"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
         assertTrue("应该检测到基岩版选择器", conversion.wasConverted)
-        assertTrue("@c应转换为@a", conversion.javaSelector.startsWith("@a"))
-        assertTrue("应包含@c->@a的转换提醒", conversion.javaReminders.any { it.contains("@c") && it.contains("@a") })
+        assertTrue("@c应近似转换为@p", conversion.javaSelector.startsWith("@p"))
+        assertTrue("应包含@c近似提醒", conversion.javaReminders.any { it.contains("@c") && it.contains("@p") })
     }
 
     @Test
@@ -779,12 +779,12 @@ class SelectorConverterTest {
 
     @Test
     fun testSelectorConversion_1c() {
-        // 基岩版到Java版：@initiator -> @a
+        // 基岩版到Java版：@initiator（NPC 交互玩家）在普通命令里通常无目标，近似为 @p 并明确提醒
         val bedrockSelector = "@initiator"
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
         assertTrue("应该检测到基岩版选择器", conversion.wasConverted)
-        assertTrue("@initiator应转换为@a", conversion.javaSelector.startsWith("@a"))
-        assertTrue("应包含@initiator->@a的转换提醒", conversion.javaReminders.any { it.contains("@initiator") && it.contains("@a") })
+        assertTrue("@initiator应近似转换为@p", conversion.javaSelector.startsWith("@p"))
+        assertTrue("应包含@initiator近似提醒", conversion.javaReminders.any { it.contains("@initiator") && it.contains("@p") })
     }
 
     @Test
@@ -4323,5 +4323,15 @@ class SelectorConverterTest {
             SelectorType.BEDROCK, context, target = b120
         )
         assertTrue(mace.third.toString(), mace.third.any { it.contains("mace") && it.contains("尚未加入") })
+    }
+
+    @Test
+    fun legacyArrayMobEquipmentUsesHandItems() {
+        val (out, _, _) = SelectorConverter.filterSelectorParameters(
+            "@e[type=zombie,hasitem=[{item=shield,location=slot.weapon.offhand}]]",
+            SelectorType.JAVA, context, nbtSyntax = VersionDiff.NbtSyntax.LEGACY
+        )
+        assertTrue(out, out.contains("HandItems"))
+        assertFalse(out, out.contains("Slot:-106b"))
     }
 }

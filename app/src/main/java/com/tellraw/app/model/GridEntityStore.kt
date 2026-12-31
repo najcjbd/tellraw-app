@@ -478,9 +478,12 @@ data class EditableGridEntity(
     fun advancementSet(): Set<String> =
         advancements.split(',', '，').map { it.trim() }.filter { it.isNotEmpty() }.toSet()
 
-    fun toGridEntity(): GridEntity = GridEntity(
+    fun toGridEntity(): GridEntity {
+        val rawId = id.trim().lowercase()
+        val normId = if (rawId.contains(':')) rawId else "minecraft:$rawId"
+        return GridEntity(
         uid = uid,
-        id = if (id.contains(':')) id else "minecraft:$id",
+        id = normId,
         name = name.ifBlank { null },
         tags = tagSet(),
         team = team.ifBlank { null },
@@ -511,7 +514,8 @@ data class EditableGridEntity(
         predicates = predicateSet(),
         advancements = advancementSet(),
         relations = relationMap().mapValues { it.value.toSet() }
-    )
+        )
+    }
 }
 
 /** 网格实体的 JSON 持久化（默认文件由界面传入 filesDir）。 */
@@ -520,8 +524,24 @@ class GridEntityStore(private val file: File) {
 
     fun load(): List<EditableGridEntity> = try {
         if (!file.exists()) emptyList()
-        else gson.fromJson(file.readText(), Array<EditableGridEntity>::class.java)?.toList()
-            ?: emptyList()
+        else {
+            val root = JsonParser.parseString(file.readText())
+            if (!root.isJsonArray) emptyList() else {
+                val clean = com.google.gson.JsonArray()
+                for (el in root.asJsonArray) {
+                    if (!el.isJsonObject) continue
+                    val obj = com.google.gson.JsonObject()
+                    for ((k, v) in el.asJsonObject.entrySet()) {
+                        if (v != null && !v.isJsonNull) obj.add(k, v)
+                    }
+                    clean.add(obj)
+                }
+                gson.fromJson(clean, Array<EditableGridEntity>::class.java)
+                    ?.filterNotNull()
+                    ?.filter { it.uid.isNotBlank() && it.id.isNotBlank() }
+                    ?: emptyList()
+            }
+        }
     } catch (e: Exception) {
         // 读取失败时先保留一份备份，避免下一次保存把原文件直接覆盖掉。
         runCatching {

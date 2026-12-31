@@ -306,7 +306,6 @@ fun GridEditorScreen(
     var viewport by remember {
         mutableStateOf(Viewport(savedUi.camX, savedUi.camZ, savedUi.zoom.coerceIn(0.25f, 4f)))
     }
-    val viewportState = rememberUpdatedState(viewport)
     var jumpX by rememberSaveable { mutableStateOf("0") }
     var jumpZ by rememberSaveable { mutableStateOf("0") }
 
@@ -809,7 +808,7 @@ fun GridEditorScreen(
                                 down.consume()
                                 return@awaitEachGesture
                             }
-                            val vp0 = viewportState.value
+                            val vp0 = viewport
                             var vp = vp0
                             val hit = hitTest(down.position, vp0, size)
                             var draggedUid: String? = hit?.uid
@@ -832,7 +831,7 @@ fun GridEditorScreen(
                                             editingIsNew = false
                                             showEditor = true
                                         } else {
-                                            val (wx, wz) = screenToWorld(lastPos, viewportState.value, size)
+                                            val (wx, wz) = screenToWorld(lastPos, viewport, size)
                                             editing = EditableGridEntity(
                                                 x = snap(wx), z = snap(wz), y = -60.0
                                             )
@@ -848,7 +847,7 @@ fun GridEditorScreen(
                                     resyncSingle = true
                                     val zoomChange = ev.calculateZoom()
                                     val pan = ev.calculatePan()
-                                    vp = viewportState.value
+                                    vp = viewport
                                     val nz = (vp.zoom * zoomChange).coerceIn(0.25f, 4f)
                                     val oldB = baseBlockPx * vp.zoom
                                     val newB = baseBlockPx * nz
@@ -878,7 +877,7 @@ fun GridEditorScreen(
                                     lastPos = change.position
                                     moved += delta.getDistance()
                                     if (moved > viewConfiguration.touchSlop) {
-                                        vp = viewportState.value
+                                        vp = viewport
                                         val b = baseBlockPx * vp.zoom
                                         val uid = draggedUid
                                         if (uid != null) {

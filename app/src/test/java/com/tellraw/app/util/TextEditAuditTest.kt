@@ -99,4 +99,15 @@ class TextEditAuditTest {
         assertEquals("worldX", result[1].subComponents.single().content)
         assertTrue(result.size == 2)
     }
+
+    @Test
+    fun editRemapInsertingAtZeroBeforeNonTextCreatesTextComponent() {
+        val old = listOf(translate("chat.type.text"))
+        val result = TextComponentHelper.remapComponentContentsForEdit(old, "chat.type.text", "Xchat.type.text")
+        requireNotNull(result)
+        assertEquals(2, result.size)
+        assertEquals(ComponentType.TEXT, result[0].type)
+        assertEquals("X", result[0].content)
+        assertEquals("chat.type.text", result[1].content)
+    }
 }
