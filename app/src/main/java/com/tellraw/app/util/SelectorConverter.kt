@@ -1061,7 +1061,7 @@ object SelectorConverter {
         }
         
         if (emptyPlayerSelector) {
-            return Triple("@e[type=player,name=]", conversionReminders, removedParams)
+            return Triple("@e[type=player,name=]", removedParams, conversionReminders)
         }
         // 重构选择器
         val newSelector = if (filteredParams.isNotEmpty()) {
