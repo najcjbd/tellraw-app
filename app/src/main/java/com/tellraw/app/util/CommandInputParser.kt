@@ -343,7 +343,34 @@ object CommandInputParser {
                 )
                 out.add(TextComponent(ComponentType.NBT, nbtSpec, style = effectiveStyle))
             }
-            obj.has("object") -> warnings.add("object/精灵图文本组件暂不支持，已忽略")
+            obj.has("object") -> {
+                val objectEl = obj.get("object")
+                if (objectEl == null || !objectEl.isJsonPrimitive || !objectEl.asJsonPrimitive.isString) {
+                    warnings.add("object 文本组件必须是 {object:\"atlas\"|\"player\", ...} 形式，已忽略")
+                } else {
+                    val type = objectEl.asString.trim()
+                    val bare = type.removePrefix("minecraft:")
+                    val def = JsonObject()
+                    def.addProperty("object", type)
+                    val fields = when (bare.lowercase()) {
+                        "atlas" -> listOf("atlas", "sprite")
+                        "player" -> listOf("player", "hat")
+                        else -> emptyList()
+                    }
+                    if (fields.isEmpty()) {
+                        warnings.add("未知 object 文本组件类型 \"$type\"（当前支持 atlas / player），已忽略")
+                    } else {
+                        fields.forEach { k -> obj.get(k)?.let { def.add(k, it.deepCopy()) } }
+                        if (bare.equals("atlas", true) && !def.has("sprite")) {
+                            warnings.add("object atlas 组件缺少 sprite 字段，服务端可能拒绝")
+                        }
+                        if (bare.equals("player", true) && !def.has("player")) {
+                            warnings.add("object player 组件缺少 player 字段，服务端可能拒绝")
+                        }
+                        out.add(TextComponent(ComponentType.OBJECT, def.toString(), style = effectiveStyle))
+                    }
+                }
+            }
             else -> if (!obj.has("extra")) {
                 warnings.add("无法识别的组件（既不是 text/translate/score/selector/keybind/nbt/object）：$obj")
             }

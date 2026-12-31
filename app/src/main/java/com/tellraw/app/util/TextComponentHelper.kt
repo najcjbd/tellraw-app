@@ -32,7 +32,8 @@ object TextComponentHelper {
         SCORE("score", R.string.component_score),
         SELECTOR("selector", R.string.component_selector, true),
         KEYBIND("keybind", R.string.component_keybind),
-        NBT("nbt", R.string.component_nbt)
+        NBT("nbt", R.string.component_nbt),
+        OBJECT("object", R.string.component_object)
     }
     
     // 副组件类型
@@ -157,7 +158,8 @@ object TextComponentHelper {
             )
             private val STRUCTURAL_KEYS = setOf(
                 "text", "translate", "with", "fallback", "selector", "separator",
-                "score", "keybind", "nbt", "source", "interpret", "object", "extra"
+                "score", "keybind", "nbt", "source", "interpret", "object", "extra",
+                "atlas", "sprite", "player", "hat"
             )
 
             fun fromJson(obj: JsonObject): ComponentStyle {
@@ -708,6 +710,13 @@ object TextComponentHelper {
             el.isJsonObject -> {
                 val o = el.asJsonObject
                 val out = o.deepCopy()
+                if (o.has("object") && target?.edition == com.tellraw.app.model.VersionSpec.Edition.JAVA &&
+                    !com.tellraw.app.model.FeatureGate.isAvailable(
+                        com.tellraw.app.model.FeatureGate.Feature.OBJECT_TEXT, target
+                    )
+                ) {
+                    warnings?.add("嵌套 object 文本组件需要 Java 26.1+；目标版本输出可能无效")
+                }
                 val translateEl = o.get("translate")
                 if (translateEl != null && translateEl.isJsonPrimitive &&
                     translateEl.asString != SIMPLE_TRANSLATE_KEY
@@ -864,6 +873,12 @@ object TextComponentHelper {
             ComponentType.SCORE -> parseScoreContent(c.content).joinToString(",") { "${it.first}:${it.second}" }
             ComponentType.KEYBIND -> c.content
             ComponentType.NBT -> parseNbtContent(c.content)?.get("path")?.asString ?: c.content
+            ComponentType.OBJECT -> parseObjectContent(c.content)?.let { o ->
+                val type = o.get("object")?.takeIf { it.isJsonPrimitive }?.asString ?: "object"
+                if (type.endsWith("atlas")) "sprite:" + (o.get("sprite")?.takeIf { it.isJsonPrimitive }?.asString ?: "?")
+                else if (type.endsWith("player")) "[player]"
+                else "[object]"
+            } ?: "[object]"
         }
         return components.joinToString("") { componentText(it) }
     }
@@ -1794,6 +1809,11 @@ object TextComponentHelper {
                     parseNbtContent(mainComponent.content), mainComponent.content, result, warnings
                 )
             }
+            ComponentType.OBJECT -> {
+                val def = parseObjectContent(mainComponent.content)
+                if (def == null) warnings?.add("object 文本组件内容解析失败，已忽略")
+                else appendObjectFields(def, result, warnings, target)
+            }
         }
 
         if (!(mainComponent.type == ComponentType.TRANSLATE &&
@@ -1958,6 +1978,11 @@ object TextComponentHelper {
                         writeNbtSpec(
                             parseNbtContent(sub.content), sub.content, subMap, warnings
                         )
+                    }
+                    ComponentType.OBJECT -> {
+                        val def = parseObjectContent(sub.content)
+                        if (def == null) warnings?.add("嵌套 object 文本组件内容解析失败，已忽略")
+                        else appendObjectFields(def, subMap, warnings, target)
                     }
                 }
                 if (!(sub.type == ComponentType.TRANSLATE &&
@@ -2245,7 +2270,7 @@ object TextComponentHelper {
                         // 基岩版不支持separator参数，忽略所有sep:定义
                     }
                 }
-                ComponentType.KEYBIND, ComponentType.NBT -> {
+                ComponentType.KEYBIND, ComponentType.NBT, ComponentType.OBJECT -> {
                     warnings?.add(
                         "基岩 rawtext 不支持 ${component.type.key} 文本组件；Java 输出已保留"
                     )
@@ -2372,6 +2397,20 @@ object TextComponentHelper {
         interpret?.let { addProperty("interpret", it) }
         separator?.let { addProperty("separator", it) }
     }.toString()
+
+    fun parseObjectContent(content: String): JsonObject? =
+        runCatching { JsonParser.parseString(content).asJsonObject }.getOrNull()
+
+    private fun appendObjectFields(def: JsonObject, out: MutableMap<String, Any>, warnings: MutableList<String>?, target: com.tellraw.app.model.VersionSpec?) {
+        if (target?.edition == com.tellraw.app.model.VersionSpec.Edition.JAVA &&
+            !com.tellraw.app.model.FeatureGate.isAvailable(
+                com.tellraw.app.model.FeatureGate.Feature.OBJECT_TEXT, target
+            )
+        ) {
+            warnings?.add("目标 Java 版本不支持 object 文本组件（Java 26.1+）；输出可能无效")
+        }
+        def.entrySet().forEach { (k, v) -> out[k] = v }
+    }
 
     fun parseNbtContent(content: String): JsonObject? =
         runCatching { JsonParser.parseString(content).asJsonObject }.getOrNull()
@@ -3116,9 +3155,8 @@ object TextComponentHelper {
                         out.add(mapOf("text" to styled))
                     }
                     o.has("translate") -> {
-                        if (hasBasicStyle(o)) {
-                            warnings?.add("基岩 with 的 translate 组件样式未保留")
-                        }
+                        val style = bedrockStylePrefix(o, warnings)
+                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
                         val keyEl = o.get("translate")
                         val rawKey = if (keyEl.isJsonPrimitive) keyEl.asString else {
                             warnings?.add("基岩 with 里的 translate 键不是字符串，已按 JSON 文本转换")
@@ -3128,22 +3166,22 @@ object TextComponentHelper {
                         val m = mutableMapOf<String, Any>("translate" to key)
                         o.get("with")?.let { m["with"] = bedrockWithValue(it, warnings) }
                         out.add(m)
+                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
                     }
                     o.has("selector") -> {
-                        if (hasBasicStyle(o)) {
-                            warnings?.add("基岩 with 的 selector 组件样式未保留")
-                        }
+                        val style = bedrockStylePrefix(o, warnings)
+                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
                         val selEl = o.get("selector")
                         val sel = if (selEl.isJsonPrimitive) selEl.asString else {
                             warnings?.add("基岩 with 里的 selector 不是字符串，已按 JSON 文本转换")
                             selEl.toString()
                         }
                         out.add(mapOf("selector" to sel))
+                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
                     }
                     o.has("score") && o.get("score").isJsonObject -> {
-                        if (hasBasicStyle(o)) {
-                            warnings?.add("基岩 with 的 score 组件样式未保留")
-                        }
+                        val style = bedrockStylePrefix(o, warnings)
+                        if (style.isNotEmpty()) out.add(mapOf("text" to style))
                         val sc = o.getAsJsonObject("score")
                         out.add(
                             mapOf(
@@ -3153,6 +3191,7 @@ object TextComponentHelper {
                                 )
                             )
                         )
+                        if (style.isNotEmpty()) out.add(mapOf("text" to "§r"))
                     }
                     o.has("keybind") || o.has("nbt") || o.has("object") -> {
                         warnings?.add("基岩 rawtext with 不支持 keybind/nbt/object 组件；该项已保留为空文本以维持参数序号")

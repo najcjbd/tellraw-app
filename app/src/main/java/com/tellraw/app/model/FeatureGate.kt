@@ -31,6 +31,7 @@ object FeatureGate {
         AT_N,                  // Java 1.21 / Bedrock 1.21.100
         KEYBIND_TEXT,          // Java 1.12
         NBT_TEXT,              // Java 1.14
+        OBJECT_TEXT,           // Java 26.1
         HEX_COLOR,             // Java 1.16
     }
 
@@ -60,6 +61,7 @@ object FeatureGate {
         Feature.AT_N to Min(spec(J, 1, 21), spec(B, 1, 21, 100)),
         Feature.KEYBIND_TEXT to Min(spec(J, 1, 12), null),
         Feature.NBT_TEXT to Min(spec(J, 1, 14), null),
+        Feature.OBJECT_TEXT to Min(spec(J, 26, 1), null),
         Feature.HEX_COLOR to Min(spec(J, 1, 16), null),
     )
 

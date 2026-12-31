@@ -1737,10 +1737,11 @@ class TellrawViewModel @Inject constructor(
                             it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.SELECTOR ||
                                 it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.SCORE ||
                                 it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.KEYBIND ||
-                                it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.NBT
+                                it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.NBT ||
+                                it.type == com.tellraw.app.util.TextComponentHelper.ComponentType.OBJECT
                         }
                     ) {
-                        allReminders.add("say 不能解析 selector/score/keybind/nbt；这些组件已按原始标识文字输出")
+                        allReminders.add("say 不能解析 selector/score/keybind/nbt/object；这些组件已按原始标识文字输出")
                     }
                     if (selector.isNotBlank() && selector != "@a") {
                         allReminders.add("say 不能限定收件人：原选择器 $selector 已丢弃，消息会广播给所有人")

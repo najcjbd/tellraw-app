@@ -364,4 +364,55 @@ class ComponentStyleTest {
         assertTrue(result.bedrock.single(), result.bedrock.single().contains("§c§lA"))
         assertTrue(warnings.joinToString("\n"), warnings.none { it.contains("无法表达") })
     }
+
+
+    @Test
+    fun objectComponentsRoundTripAndRespectJavaVersion() {
+        val atlas = CommandInputParser.parse(
+            """{"object":"atlas","atlas":"minecraft:blocks","sprite":"block/stone","color":"red"}"""
+        )!!
+        assertEquals(ComponentType.OBJECT, atlas.components.single().type)
+        assertTrue(atlas.javaJson, atlas.javaJson.contains("\"object\":\"atlas\""))
+        assertTrue(atlas.javaJson, atlas.javaJson.contains("\"sprite\":\"block/stone\""))
+        assertTrue(atlas.javaJson, atlas.javaJson.contains("\"color\":\"red\""))
+
+        val playerObj = CommandInputParser.parse(
+            """{"object":"player","player":{"name":"Steve"}}"""
+        )!!
+        assertEquals(ComponentType.OBJECT, playerObj.components.single().type)
+        assertTrue(playerObj.javaJson, playerObj.javaJson.contains("\"object\":\"player\""))
+
+        val warnings = mutableListOf<String>()
+        TextComponentHelper.convertToBedrockJson(atlas.components, warnings = warnings)
+        assertTrue(warnings.toString(), warnings.any { it.contains("object") })
+
+        val oldWarnings = mutableListOf<String>()
+        TextComponentHelper.convertToJavaJson(
+            atlas.components, warnings = oldWarnings,
+            target = com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 21, 5)
+            )
+        )
+        assertTrue(oldWarnings.toString(), oldWarnings.any { it.contains("object") && it.contains("26.1") })
+        val newWarnings = mutableListOf<String>()
+        TextComponentHelper.convertToJavaJson(
+            atlas.components, warnings = newWarnings,
+            target = com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(26, 1)
+            )
+        )
+        assertFalse(newWarnings.toString(), newWarnings.any { it.contains("object") && it.contains("不支持") })
+    }
+
+    @Test
+    fun bedrockNestedWithStyleKeepsFormattingCodes() {
+        val comps = CommandInputParser.parse(
+            """[{"translate":"a","with":[{"translate":"b","color":"red","bold":true}]}]"""
+        )!!.components
+        val warnings = mutableListOf<String>()
+        val bedrock = TextComponentHelper.convertToBedrockJson(comps, warnings = warnings)
+        assertTrue(bedrock, bedrock.contains("§c§l"))
+        assertTrue(bedrock, bedrock.contains("§r"))
+        assertFalse(warnings.toString(), warnings.any { it.contains("translate 组件样式未保留") })
+    }
 }
