@@ -358,11 +358,39 @@ data class EditableGridEntity(
                 ?.let { SnbtLite.parseCompoundLenient(it) } ?: emptyMap()
             out[key] = GridItem(id, count, damage, comps)
         }
-        for (part in equipment.split(',', '，')) {
+        fun splitItemParts(text: String): List<String> {
+            val parts = mutableListOf<String>()
+            val cur = StringBuilder()
+            var quote: Char? = null
+            var depth = 0
+            var i = 0
+            while (i < text.length) {
+                val c = text[i]
+                if (quote != null) {
+                    cur.append(c)
+                    if (c == '\\' && i + 1 < text.length) {
+                        cur.append(text[i + 1]); i += 2; continue
+                    }
+                    if (c == quote) quote = null
+                } else when (c) {
+                    '"', '\'' -> { quote = c; cur.append(c) }
+                    '{', '[' -> { depth++; cur.append(c) }
+                    '}', ']' -> { if (depth > 0) depth--; cur.append(c) }
+                    ',', '，' -> if (depth == 0) {
+                        parts.add(cur.toString()); cur.clear()
+                    } else cur.append(c)
+                    else -> cur.append(c)
+                }
+                i++
+            }
+            if (cur.isNotEmpty() || parts.isNotEmpty()) parts.add(cur.toString())
+            return parts
+        }
+        for (part in splitItemParts(equipment)) {
             val i = part.indexOf('=')
             if (i > 0) add(part.substring(0, i), part.substring(i + 1), "armor")
         }
-        for (part in inventory.split(',', '，')) {
+        for (part in splitItemParts(inventory)) {
             val i = part.indexOf('=')
             if (i > 0) add(part.substring(0, i), part.substring(i + 1), "inventory")
         }

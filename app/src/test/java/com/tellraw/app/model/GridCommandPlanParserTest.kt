@@ -525,6 +525,40 @@ class GridCommandPlanParserTest {
     }
 
     @Test
+    fun summonNbtPopulatesTagsNameEquipmentAndRawNbt() {
+        val player = GridEntity("p", "minecraft:player", x = 10.0, y = -60.0, z = 3.0)
+        val nbt = """{Tags:["t1","t2"],CustomName:"Bob",HandItems:[{id:"minecraft:diamond_sword",count:1},{}],ArmorItems:[{},{},{},{id:"minecraft:diamond_helmet",count:1}]}"""
+        val result = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie $nbt if entity @s[tag=t1]",
+            targetSelector = "@e[type=minecraft:zombie]",
+            entities = listOf(player)
+        )
+        requireNotNull(result)
+        val ghost = result.matched.single()
+        assertEquals(setOf("t1", "t2"), ghost.tags)
+        assertEquals("Bob", ghost.name)
+        assertEquals("minecraft:diamond_sword", ghost.items["weapon.mainhand"]?.id)
+        assertEquals("minecraft:diamond_helmet", ghost.items["armor.head"]?.id)
+        assertEquals(nbt, ghost.extraNbt)
+        assertTrue(result.notes.any { it.contains("Tags/CustomName") })
+    }
+
+    @Test
+    fun summonEquipmentFeedsContentsSlotPredicate() {
+        val player = GridEntity("p", "minecraft:player", x = 1.0, y = -60.0, z = 1.0)
+        val nbt = """{equipment:{mainhand:{id:"minecraft:shulker_box",count:1,components:{"minecraft:container":[{slot:0,item:{id:"minecraft:stone",count:1}}]}}}}"""
+        val result = GridCommandPlanParser.evaluateChain(
+            prefix = "execute as @a at @s summon minecraft:zombie $nbt if items entity @s {type:\"contents\",slot_source:{type:\"slot_range\",slots:\"weapon\"},component:\"container\"} minecraft:stone",
+            targetSelector = "@e[type=minecraft:zombie]",
+            entities = listOf(player)
+        )
+        requireNotNull(result)
+        val ghost = result.matched.single()
+        assertEquals("minecraft:shulker_box", ghost.items["weapon.mainhand"]?.id)
+        assertEquals(nbt, ghost.extraNbt)
+    }
+
+    @Test
     fun summonEntityIsVisibleToLaterEntitySelector() {
         val player = GridEntity("p", "minecraft:player", x = 10.0, y = -60.0, z = 3.0)
         val result = GridCommandPlanParser.evaluateChain(

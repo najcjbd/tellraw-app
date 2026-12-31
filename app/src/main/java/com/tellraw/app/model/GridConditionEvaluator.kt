@@ -13,12 +13,18 @@ import kotlin.math.sin
  *  - if/unless entity <选择器>      （候选实体是否被该选择器选中；@s = 候选）
  *  - if/unless data entity <目标> <NBT>（目标为 @s 时直接查候选；其他目标按候选近似）
  *  - if/unless predicate <ID>       （Java 谓词）
- *  - if/unless items entity …       （未建模，提示）
- *  - 其他条件（block/biome/dimension/function/score…）提示未建模
+ *  - if/unless items/slots entity|block …（内置与 26.3 自定义 slot_source；未建模项提示）
+ *  - block/biome/dimension/function/stopwatch 等世界条件
  */
 object GridConditionEvaluator {
 
     data class Result(val ok: Boolean, val notes: List<String>)
+
+    private data class SlotCandidate(val key: String, val item: GridItem?)
+
+    private fun interface SlotMatch {
+        fun select(key: String, item: GridItem?): List<SlotCandidate>
+    }
 
     /** 方块表里的一格：方块 ID + 可选的方块容器物品（槽位号 -> 物品）。 */
     data class GridBlock(
@@ -688,6 +694,8 @@ object GridConditionEvaluator {
             return containerMatchesPlayer(src, k)
         }
         if (src == "*") return true
+        // 26.3 SlotRanges 实测：裸 weapon 只指主手（等同 weapon.mainhand），不是 weapon.*。
+        if (src == "weapon") return k == "weapon.mainhand"
         if (src.endsWith(".*")) return k.startsWith(src.dropLast(1)) || k == src.dropLast(2)
         // 槽位区间，例如 hotbar.0..8 / inventory.0..8（后者已翻译成内部 9..17）。
         if (".." in src) {
@@ -736,10 +744,19 @@ object GridConditionEvaluator {
         slots: String,
         predicate: String,
         notes: MutableList<String>,
-        slotMatcher: ((String) -> Boolean)? = null,
+        slotMatcher: SlotMatch? = null,
         target: VersionSpec? = null
     ): Pair<Boolean, Boolean> {
-        val candidates = items.filterKeys { slotMatcher?.invoke(it) ?: slotMatches(slots, it) }.values
+        val candidates = buildList {
+            for ((key, item) in items) {
+                val selected = slotMatcher?.select(key, item)
+                    ?: if (slotMatches(slots, key)) listOf(SlotCandidate(key, item)) else emptyList()
+                for (candidate in selected) {
+                    val it = candidate.item
+                    if (it != null && it.count > 0) add(it)
+                }
+            }
+        }
         val p = predicate.trim()
         if (p.isEmpty()) return candidates.any { true } to false
 
@@ -900,6 +917,99 @@ object GridConditionEvaluator {
         return ItemTerm(ItemTerm.Kind.COMPONENT, key = key, op = op, value = value, neg = neg)
     }
 
+    /** 26.3 slot_source.filtered 的 item_filter：items / count / components 的常用 SNBT 形式。 */
+    private fun matchesItemFilterMap(item: GridItem?, filter: Map<String, SnbtLite.Value>, notes: MutableList<String>): Boolean {
+        // 空槽位在 26.3 的 ItemPredicate 里等价于空气/数量 0：空 item_filter 能选中它，带 items/count/components 的过滤则不能。
+        val effective = item ?: GridItem(id = "minecraft:air", count = 0)
+        val itemsVal = filter["items"]
+        if (itemsVal != null) {
+            val ids = when (itemsVal) {
+                is SnbtLite.Value.Str -> listOf(itemsVal.v)
+                is SnbtLite.Value.ListV -> itemsVal.items.mapNotNull { (it as? SnbtLite.Value.Str)?.v }
+                else -> emptyList()
+            }
+            if (ids.isEmpty()) return false
+            val itemId = normBlock(effective.id)
+            val matched = ids.any { raw ->
+                if (raw.startsWith("#")) {
+                    ItemTags.itemsForTag(raw)?.any { normBlock(it) == itemId } == true
+                } else normBlock(raw) == itemId
+            }
+            if (!matched) return false
+        }
+        (filter["count"] as? SnbtLite.Value.Num)?.let { if (effective.count.toDouble() != it.v) return false }
+        (filter["count"] as? SnbtLite.Value.Compound)?.let { c ->
+            val min = (c.map["min"] as? SnbtLite.Value.Num)?.v
+            val max = (c.map["max"] as? SnbtLite.Value.Num)?.v
+            if (min != null && effective.count < min) return false
+            if (max != null && effective.count > max) return false
+        }
+        (filter["components"] as? SnbtLite.Value.Compound)?.let { comps ->
+            comps.map.forEach { (k, v) ->
+                val key = normalizeComponent(k)
+                val actual = effective.components[key] ?: effective.components[k]
+                // 1.26.3 的 components 过滤支持精确/部分匹配；网格物品通常只带用户填写组件，按部分匹配近似
+                if (actual != null && !SnbtLite.matches(v, actual)) {
+                    notes.add("filtered 的组件 $k 与网格物品记录不一致，按不匹配处理")
+                    return false
+                }
+                if (actual == null) {
+                    notes.add("filtered 的组件 $k 在网格物品上未建模，按不匹配处理")
+                    return false
+                }
+            }
+        }
+        return true
+    }
+
+    private fun componentId(key: String): String {
+        val k = key.trim().lowercase()
+        return if (k.contains(':')) k else "minecraft:$k"
+    }
+
+    private fun parseComponentItemStack(v: SnbtLite.Value?): GridItem? {
+        val m = (v as? SnbtLite.Value.Compound)?.map ?: return null
+        val id = (m["id"] as? SnbtLite.Value.Str)?.v ?: return null
+        val count = ((m["count"] ?: m["Count"]) as? SnbtLite.Value.Num)?.v?.toInt() ?: 1
+        val damage = ((m["damage"] ?: m["Damage"]) as? SnbtLite.Value.Num)?.v?.toInt()
+        val comps = (m["components"] as? SnbtLite.Value.Compound)?.map
+            ?: (m["components"] as? SnbtLite.Value.Str)?.v
+                ?.let { SnbtLite.parseCompoundLenient(it) }
+            ?: emptyMap()
+        return GridItem(
+            id = if (id.contains(':')) id else "minecraft:$id",
+            count = count,
+            damage = damage,
+            components = comps
+        )
+    }
+
+    /** 26.3 contents 槽位源：展开物品容器组件里的槽位（保留空槽位以匹配 limit/filtered 语义）。 */
+    private fun expandComponentContents(item: GridItem, component: String): List<SlotCandidate> {
+        val wanted = componentId(component)
+        val raw = item.components.entries
+            .firstOrNull { componentId(it.key) == wanted }?.value
+            ?: return emptyList()
+        val listValue = when (raw) {
+            is SnbtLite.Value.ListV -> raw
+            is SnbtLite.Value.Str -> SnbtLite.parseValue(raw.v) as? SnbtLite.Value.ListV
+            else -> null
+        }
+        val entries = listValue?.items ?: return emptyList()
+        if (entries.isEmpty()) return emptyList()
+        val slotItems = mutableMapOf<Int, GridItem?>()
+        var maxSlot = -1
+        entries.forEachIndexed { index, entry ->
+            val m = (entry as? SnbtLite.Value.Compound)?.map
+            val slot = (m?.get("slot") as? SnbtLite.Value.Num)?.v?.toInt() ?: index
+            val stackVal = if (m != null && m.containsKey("item")) m["item"] else entry
+            slotItems[slot] = parseComponentItemStack(stackVal)
+            if (slot > maxSlot) maxSlot = slot
+        }
+        if (maxSlot < 0) return emptyList()
+        return (0..maxSlot).map { i -> SlotCandidate("contents.$i", slotItems[i]) }
+    }
+
     private fun normalizeComponent(key: String): String {
         val k = key.trim()
         return when {
@@ -909,7 +1019,7 @@ object GridConditionEvaluator {
         }
     }
 
-    private fun entityHasSlots(e: GridEntity, matchSlot: (String) -> Boolean): Boolean {
+    private fun entityHasSlots(e: GridEntity, matchSlot: SlotMatch): Boolean {
         val known = mutableSetOf<String>()
         when (EntityRegistry.categoryOf(e.id)) {
             EntityRegistry.Category.PLAYER -> {
@@ -933,10 +1043,13 @@ object GridConditionEvaluator {
             else -> Unit
         }
         known += e.items.keys
-        return known.any { matchSlot(it) }
+        return known.any { key ->
+            val item = e.items[key] ?: e.items[key.removePrefix("slot.")]
+            matchSlot.select(key, item).isNotEmpty()
+        }
     }
 
-    private fun blockHasSlots(block: GridBlock, matchSlot: (String) -> Boolean): Boolean {
+    private fun blockHasSlots(block: GridBlock, matchSlot: SlotMatch): Boolean {
         val containerBlocks = setOf(
             "chest", "trapped_chest", "barrel", "furnace", "blast_furnace", "smoker",
             "dispenser", "dropper", "hopper", "brewing_stand", "shulker_box"
@@ -946,18 +1059,22 @@ object GridConditionEvaluator {
         val keys = mutableSetOf<String>()
         if (hasContainer) keys += "container"
         for (i in block.items.keys) keys += "container.$i"
-        return keys.any { matchSlot(it) }
+        return keys.any { key ->
+            matchSlot.select(key, block.items[key.removePrefix("container.").toIntOrNull()]).isNotEmpty()
+        }
     }
 
     /**
      * 解析 Java 26.3 的 <slots> / slot_source：
      *  - 内置槽位名/通配符（weapon.mainhand、container.0..8 等）；
-     *  - 自定义 SNBT：slot_range / group / empty / limit_slots（filtered、contents 等暂按未建模）。
+     *  - 自定义 SNBT：slot_range / group / empty / limit_slots / filtered / contents。
      */
-    private fun slotSourceMatcher(token: String, notes: MutableList<String>): ((String) -> Boolean)? {
+    private fun slotSourceMatcher(token: String, notes: MutableList<String>): SlotMatch? {
         val t = token.trim()
         if (!t.startsWith("{")) {
-            return { key -> slotMatches(t, key) }
+            return SlotMatch { key, item ->
+                if (slotMatches(t, key)) listOf(SlotCandidate(key, item)) else emptyList()
+            }
         }
         val map = SnbtLite.parseCompound(t) ?: run {
             notes.add("自定义 slot_source SNBT 解析失败：$t")
@@ -969,6 +1086,17 @@ object GridConditionEvaluator {
                 notes.add("自定义 slot_source 缺少 type 字段：$t")
                 return null
             }
+        fun innerSource(): SlotMatch? {
+            val innerVal = map["slot_source"]
+            return when (innerVal) {
+                is SnbtLite.Value.Compound -> slotSourceMatcher(SnbtLite.serialize(innerVal), notes)
+                is SnbtLite.Value.Str -> {
+                    notes.add("嵌套 slot_source 必须是复合 SNBT（原版不接受字符串 ${innerVal.v}），已按未参与筛选处理")
+                    null
+                }
+                else -> null
+            }
+        }
         return when (type) {
             "slot_range" -> {
                 val slots = str("slots")
@@ -980,7 +1108,9 @@ object GridConditionEvaluator {
                     if (src != null && src !in setOf("this", "container", "block")) {
                         notes.add("slot_range 的 source=$src 未建模，按当前网格目标近似")
                     }
-                    ({ key -> slotMatches(slots, key) })
+                    SlotMatch { key, item ->
+                        if (slotMatches(slots, key)) listOf(SlotCandidate(key, item)) else emptyList()
+                    }
                 }
             }
             "group" -> {
@@ -990,37 +1120,67 @@ object GridConditionEvaluator {
                     null
                 } else {
                     val matchers = terms.map { term ->
-                        val child = when (term) {
-                            is SnbtLite.Value.Str -> return@map null
+                        when (term) {
                             is SnbtLite.Value.Compound -> slotSourceMatcher(SnbtLite.serialize(term), notes)
                             else -> null
                         }
-                        child
                     }
                     if (matchers.any { it == null }) {
                         notes.add("group slot_source 含未建模的引用项，已按未参与筛选处理：$t")
                         null
                     } else {
                         val usable = matchers.filterNotNull()
-                        ({ key -> usable.any { it(key) } })
+                        SlotMatch { key, item -> usable.flatMap { it.select(key, item) } }
                     }
                 }
             }
-            "empty" -> ({ _ -> false })
+            "empty" -> SlotMatch { _, _ -> emptyList() }
             "limit_slots" -> {
                 val limit = (map["limit"] as? SnbtLite.Value.Num)?.v?.toInt()
-                val innerVal = map["slot_source"]
-                val inner = when (innerVal) {
-                    is SnbtLite.Value.Compound -> slotSourceMatcher(SnbtLite.serialize(innerVal), notes)
-                    is SnbtLite.Value.Str -> slotSourceMatcher(innerVal.v, notes)
-                    else -> null
-                }
+                val inner = innerSource()
                 if (limit == null || inner == null) {
                     notes.add("limit_slots 缺少 limit/slot_source，已按未参与筛选处理：$t")
                     null
+                } else if (limit <= 0) {
+                    SlotMatch { _, _ -> emptyList() }
                 } else {
-                    if (limit > 0) notes.add("limit_slots 仅按 limit>0 近似，未限制槽位数量")
-                    if (limit <= 0) ({ _ -> false }) else ({ key -> inner(key) })
+                    notes.add("limit_slots 按前 $limit 个候选槽位近似（槽位顺序可能与游戏内不同）")
+                    SlotMatch { key, item -> inner.select(key, item).take(limit) }
+                }
+            }
+            "filtered" -> {
+                val inner = innerSource()
+                val filter = map["item_filter"] as? SnbtLite.Value.Compound
+                if (inner == null || filter == null) {
+                    notes.add("filtered slot_source 缺少 slot_source/item_filter，已按未参与筛选处理：$t")
+                    null
+                } else {
+                    SlotMatch { key, item ->
+                        inner.select(key, item).filter { candidate ->
+                            matchesItemFilterMap(candidate.item, filter.map, notes)
+                        }
+                    }
+                }
+            }
+            "contents" -> {
+                val inner = innerSource()
+                val component = (map["component"] as? SnbtLite.Value.Str)?.v?.trim()
+                val validComponents = setOf("container", "bundle_contents", "charged_projectiles")
+                val compShort = component?.removePrefix("minecraft:")?.lowercase()
+                if (inner == null || component.isNullOrBlank()) {
+                    notes.add("contents slot_source 缺少 slot_source/component，已按未参与筛选处理：$t")
+                    null
+                } else if (compShort !in validComponents) {
+                    notes.add("contents slot_source 的 component=$component 原版不支持（仅 container/bundle_contents/charged_projectiles），已按未参与筛选处理")
+                    null
+                } else {
+                    SlotMatch { key, item ->
+                        val outer = inner.select(key, item)
+                        outer.flatMap { candidate ->
+                            val it = candidate.item ?: return@flatMap emptyList()
+                            expandComponentContents(it, component)
+                        }
+                    }
                 }
             }
             else -> {
