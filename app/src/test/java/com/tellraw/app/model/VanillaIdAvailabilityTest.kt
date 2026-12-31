@@ -1,0 +1,50 @@
+package com.tellraw.app.model
+
+import org.junit.Assert.*
+import org.junit.Test
+
+class VanillaIdAvailabilityTest {
+
+    private fun j(vararg p: Int) = VersionSpec(VersionSpec.Edition.JAVA, p.toList())
+    private fun b(vararg p: Int) = VersionSpec(VersionSpec.Edition.BEDROCK, p.toList())
+    private fun item() = VanillaIdAvailability.Kind.ITEM
+    private fun block() = VanillaIdAvailability.Kind.BLOCK
+
+    @Test
+    fun javaVanillaRenamesAndAvailability() {
+        // grass_block / grass / short_grass
+        assertEquals("minecraft:short_grass",
+            VanillaIdAvailability.rewriteForTarget("minecraft:grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 20, 4)))
+        assertEquals("minecraft:grass",
+            VanillaIdAvailability.rewriteForTarget("minecraft:short_grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 20, 2)))
+        assertNull(VanillaIdAvailability.rewriteForTarget("minecraft:grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 20, 2)))
+        assertEquals("minecraft:grass",
+            VanillaIdAvailability.rewriteForTarget("minecraft:grass_block", VanillaIdAvailability.Edition.JAVA, item(), j(1, 12, 2)))
+        assertNull(VanillaIdAvailability.rewriteForTarget("minecraft:grass_block", VanillaIdAvailability.Edition.JAVA, block(), j(1, 13, 2)))
+        // 1.13/1.14/1.16/1.21.9 renames
+        assertEquals("minecraft:green_dye",
+            VanillaIdAvailability.rewriteForTarget("minecraft:cactus_green", VanillaIdAvailability.Edition.JAVA, item(), j(1, 14, 4)))
+        assertEquals("minecraft:cactus_green",
+            VanillaIdAvailability.rewriteForTarget("minecraft:green_dye", VanillaIdAvailability.Edition.JAVA, item(), j(1, 13, 2)))
+        assertEquals("minecraft:oak_sign",
+            VanillaIdAvailability.rewriteForTarget("minecraft:sign", VanillaIdAvailability.Edition.JAVA, item(), j(1, 14, 4)))
+        assertEquals("minecraft:zombified_piglin_spawn_egg",
+            VanillaIdAvailability.rewriteForTarget("minecraft:zombie_pigman_spawn_egg", VanillaIdAvailability.Edition.JAVA, item(), j(1, 16, 5)))
+        assertEquals("minecraft:iron_chain",
+            VanillaIdAvailability.rewriteForTarget("minecraft:chain", VanillaIdAvailability.Edition.JAVA, block(), j(1, 21, 11)))
+        assertEquals("minecraft:chain",
+            VanillaIdAvailability.rewriteForTarget("minecraft:iron_chain", VanillaIdAvailability.Edition.JAVA, block(), j(1, 21, 5)))
+        // 未加入 / 已移除校验
+        assertTrue(VanillaIdAvailability.issue("minecraft:short_grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 20, 2))!!.notYet)
+        assertTrue(VanillaIdAvailability.issue("minecraft:grass", VanillaIdAvailability.Edition.JAVA, item(), j(1, 20, 4))!!.removed)
+    }
+
+    @Test
+    fun bedrockVanillaAvailability() {
+        assertTrue(VanillaIdAvailability.issue("minecraft:mace", VanillaIdAvailability.Edition.BEDROCK, item(), b(1, 20, 0))!!.notYet)
+        assertNull(VanillaIdAvailability.issue("minecraft:mace", VanillaIdAvailability.Edition.BEDROCK, item(), b(1, 21, 0)))
+        assertNull(VanillaIdAvailability.rewriteForTarget("minecraft:grass", VanillaIdAvailability.Edition.BEDROCK, item(), b(1, 21, 0)))
+        // 低于基岩数据基线时不误报
+        assertNull(VanillaIdAvailability.issue("minecraft:mace", VanillaIdAvailability.Edition.BEDROCK, item(), b(1, 14, 60)))
+    }
+}

@@ -230,8 +230,49 @@ object GridConditionEvaluator {
                             ok = true
                             neutral = true
                         } else {
-                            val actual = world.blocks[posKey(p)]
-                            ok = actual != null && normBlock(actual.id) == normBlock(want)
+                            var wantBlock = want
+                            var blockUnavailable = false
+                            if (target != null && !want.startsWith("#")) {
+                                val ed = if (target.edition == VersionSpec.Edition.BEDROCK)
+                                    VanillaIdAvailability.Edition.BEDROCK else VanillaIdAvailability.Edition.JAVA
+                                val baseId = want.substringBefore('[')
+                                val rewritten = VanillaIdAvailability.rewriteForTarget(
+                                    baseId, ed, VanillaIdAvailability.Kind.BLOCK, target
+                                )
+                                if (rewritten != null && rewritten != baseId) {
+                                    notes.add("方块 ID $baseId 已按目标版本改写为 $rewritten")
+                                    wantBlock = rewritten + want.removePrefix(baseId)
+                                }
+                                val issue = VanillaIdAvailability.issue(
+                                    wantBlock.substringBefore('['), ed, VanillaIdAvailability.Kind.BLOCK, target
+                                )
+                                if (issue != null) {
+                                    notes.add(
+                                        if (issue.removedAtLabel != null)
+                                            "目标版本不支持方块 ${issue.id}（自 ${issue.removedAtLabel} 起已移除/更名），block 条件未参与筛选"
+                                        else
+                                            "目标版本尚未加入方块 ${issue.id}（从 ${issue.minLabel} 开始加入），block 条件未参与筛选"
+                                    )
+                                    blockUnavailable = true
+                                }
+                            }
+                            if (blockUnavailable) {
+                                ok = true
+                                neutral = true
+                            } else {
+                                val actual = world.blocks[posKey(p)]
+                                fun normBlockForTarget(raw: String): String {
+                                    if (target == null) return normBlock(raw)
+                                    val ed = if (target.edition == VersionSpec.Edition.BEDROCK)
+                                        VanillaIdAvailability.Edition.BEDROCK else VanillaIdAvailability.Edition.JAVA
+                                    val r = VanillaIdAvailability.rewriteForTarget(
+                                        raw, ed, VanillaIdAvailability.Kind.BLOCK, target
+                                    )
+                                    return normBlock(r ?: raw)
+                                }
+                                ok = actual != null &&
+                                    normBlockForTarget(actual.id) == normBlockForTarget(wantBlock)
+                            }
                             consumed = 6
                         }
                     } else {
@@ -322,7 +363,7 @@ object GridConditionEvaluator {
                         neutral = true
                         consumed = conditionSpan(tokens, i + 1)
                     } else {
-                        val r = evalItems(tokens, i, entity, world, origin, notes, yaw, pitch, anchorEyes)
+                        val r = evalItems(tokens, i, entity, world, origin, notes, yaw, pitch, anchorEyes, target)
                         if (r == null) {
                             notes.add("items 条件参数不完整，已忽略")
                             ok = true
@@ -513,7 +554,8 @@ object GridConditionEvaluator {
         notes: MutableList<String>,
         yaw: Double,
         pitch: Double,
-        anchorEyes: Boolean
+        anchorEyes: Boolean,
+        versionTarget: VersionSpec?
     ): CondEval? {
         val source = tokens.getOrNull(i + 2) ?: return null
         if (source == "entity") {
@@ -534,10 +576,10 @@ object GridConditionEvaluator {
                 if (target != "@s") {
                     notes.add("items 源 $target 的方括号条件未参与求值，网格按当前候选实体的物品近似")
                 }
-                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher)
+                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher, versionTarget)
             } else {
                 notes.add("items 条件的目标不是 @s（$target），网格按候选实体近似")
-                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher)
+                matchesItemPredicate(entity.items, slots, predicate, notes, slotMatcher, versionTarget)
             }
             return CondEval(ok, 6, neutral = neutral)
         }
@@ -559,7 +601,7 @@ object GridConditionEvaluator {
                 notes.add("items 条件的槽位源 $slots 未建模，已按未参与筛选处理")
                 return CondEval(true, 8, neutral = true)
             }
-            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes, slotMatcher)
+            val (ok, neutral) = matchesItemPredicate(blockItems(block), slots, predicate, notes, slotMatcher, versionTarget)
             return CondEval(ok, 8, neutral = neutral)
         }
         return null
@@ -694,7 +736,8 @@ object GridConditionEvaluator {
         slots: String,
         predicate: String,
         notes: MutableList<String>,
-        slotMatcher: ((String) -> Boolean)? = null
+        slotMatcher: ((String) -> Boolean)? = null,
+        target: VersionSpec? = null
     ): Pair<Boolean, Boolean> {
         val candidates = items.filterKeys { slotMatcher?.invoke(it) ?: slotMatches(slots, it) }.values
         val p = predicate.trim()
@@ -706,6 +749,13 @@ object GridConditionEvaluator {
             p.substring(bracketIndex + 1, p.length - 1)
         } else ""
 
+        fun normalizeForTarget(raw: String): String {
+            if (target == null) return normBlock(raw)
+            val ed = if (target.edition == VersionSpec.Edition.BEDROCK)
+                VanillaIdAvailability.Edition.BEDROCK else VanillaIdAvailability.Edition.JAVA
+            val r = VanillaIdAvailability.rewriteForTarget(raw, ed, VanillaIdAvailability.Kind.ITEM, target)
+            return normBlock(r ?: raw)
+        }
         var wantTag: Set<String>? = null
         if (idPart.startsWith("#")) {
             val tagItems = ItemTags.itemsForTag(idPart)
@@ -713,7 +763,7 @@ object GridConditionEvaluator {
                 notes.add("物品标签谓词 $idPart 未在标签表中找到，已按未参与筛选处理")
                 return true to true
             }
-            wantTag = tagItems.map { normBlock(it) }.toSet()
+            wantTag = tagItems.map { normalizeForTarget(it) }.toSet()
         }
         if (idPart.startsWith("!")) {
             // Java 原版实测：item_predicate 的 ID 前不能写 !（! 只能加在 [] 内的测试项前），
@@ -721,8 +771,27 @@ object GridConditionEvaluator {
             notes.add("items 谓词不支持在物品 ID 前取反（Java 用 *[!测试项]）；该条件未参与筛选")
             return true to true
         }
-        val idRaw = idPart
-        val wantId = if (idRaw == "*" || idRaw.isEmpty()) null else normBlock(idRaw)
+        var idRaw = idPart
+        if (target != null && wantTag == null && idRaw != "*" && idRaw.isNotEmpty()) {
+            val ed = if (target.edition == VersionSpec.Edition.BEDROCK)
+                VanillaIdAvailability.Edition.BEDROCK else VanillaIdAvailability.Edition.JAVA
+            val rewritten = VanillaIdAvailability.rewriteForTarget(idRaw, ed, VanillaIdAvailability.Kind.ITEM, target)
+            if (rewritten != null && rewritten != idRaw) {
+                notes.add("物品 ID $idRaw 已按目标版本改写为 $rewritten")
+                idRaw = rewritten
+            }
+            val issue = VanillaIdAvailability.issue(idRaw, ed, VanillaIdAvailability.Kind.ITEM, target)
+            if (issue != null) {
+                notes.add(
+                    if (issue.removedAtLabel != null)
+                        "目标版本不支持物品 ${issue.id}（自 ${issue.removedAtLabel} 起已移除/更名），items 条件未参与筛选"
+                    else
+                        "目标版本尚未加入物品 ${issue.id}（从 ${issue.minLabel} 开始加入），items 条件未参与筛选"
+                )
+                return true to true
+            }
+        }
+        val wantId = if (idRaw == "*" || idRaw.isEmpty()) null else normalizeForTarget(idRaw)
 
         // 测试项：`,` 是 AND（外层），`|` 是 OR（内层，优先级高）
         val groups = if (bracket.isBlank()) emptyList()
@@ -766,8 +835,9 @@ object GridConditionEvaluator {
 
         // 同一件物品必须同时满足所有 AND 组；组内任一 OR 项即可。
         return candidates.any { item ->
-            ((wantTag != null && normBlock(item.id) in wantTag) ||
-                (wantTag == null && (wantId == null || normBlock(item.id) == wantId))) &&
+            val actualId = normalizeForTarget(item.id)
+            ((wantTag != null && actualId in wantTag) ||
+                (wantTag == null && (wantId == null || actualId == wantId))) &&
                 parsedGroups.all { orGroup ->
                     orGroup.isEmpty() || orGroup.any { term -> matchesTerm(item, term) }
                 }
