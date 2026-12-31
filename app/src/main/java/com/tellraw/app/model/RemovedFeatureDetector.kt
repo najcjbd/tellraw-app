@@ -14,9 +14,58 @@ object RemovedFeatureDetector {
 
     private fun spec(vararg p: Int) = VersionSpec(VersionSpec.Edition.JAVA, p.toList())
 
+    /** 屏蔽选择器 scores={...} 里的计分项名（它们是记分板目标名，不是 NBT 键）。 */
+    private fun maskSelectorScores(text: String): String {
+        val chars = text.toCharArray()
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (c == '"' || c == '\'') {
+                val q = c; i++
+                while (i < text.length) {
+                    if (text[i] == '\\' && i + 1 < text.length) { i += 2; continue }
+                    if (text[i] == q) { i++; break }
+                    i++
+                }
+                continue
+            }
+            if (text.startsWith("scores", i) &&
+                (i == 0 || !(text[i - 1].isLetterOrDigit() || text[i - 1] == '_'))
+            ) {
+                var j = i + 6
+                while (j < text.length && text[j].isWhitespace()) j++
+                if (j < text.length && text[j] == '=') {
+                    j++
+                    while (j < text.length && text[j].isWhitespace()) j++
+                    if (j < text.length && text[j] == '{') {
+                        var depth = 0; var q: Char? = null; var k = j
+                        while (k < text.length) {
+                            val ch = text[k]
+                            if (q != null) {
+                                if (ch == '\\' && k + 1 < text.length) { k += 2; continue }
+                                if (ch == q) q = null
+                            } else when (ch) {
+                                '"', '\'' -> q = ch
+                                '{' -> depth++
+                                '}' -> { depth--; if (depth == 0) { k++; break } }
+                            }
+                            k++
+                        }
+                        for (x in j until minOf(k, chars.size)) chars[x] = ' '
+                        i = k
+                        continue
+                    }
+                }
+            }
+            i++
+        }
+        return String(chars)
+    }
+
     /** 只匹配作为键使用的写法（JSON 引号键/SNBT 键），跳过字符串值里的同名文本。 */
     fun detect(text: String): Hit? {
         val found = mutableSetOf<FeatureGate.RemovedFeature>()
+        val masked = maskSelectorScores(text)
 
         fun classify(key: String, sep: Char) {
             when (key) {
@@ -28,39 +77,39 @@ object RemovedFeatureDetector {
         }
 
         var i = 0
-        while (i < text.length) {
-            val c = text[i]
+        while (i < masked.length) {
+            val c = masked[i]
             if (c == '"' || c == '\'') {
                 val quote = c
                 val sb = StringBuilder()
                 var j = i + 1
-                while (j < text.length) {
-                    if (text[j] == '\\' && j + 1 < text.length) {
+                while (j < masked.length) {
+                    if (masked[j] == '\\' && j + 1 < masked.length) {
                         sb.append(text[j + 1])
                         j += 2
                         continue
                     }
-                    if (text[j] == quote) break
-                    sb.append(text[j])
+                    if (masked[j] == quote) break
+                    sb.append(masked[j])
                     j++
                 }
-                if (j >= text.length) break
+                if (j >= masked.length) break
                 var k = j + 1
-                while (k < text.length && text[k].isWhitespace()) k++
-                if (k < text.length && (text[k] == ':' || text[k] == '=')) {
-                    classify(sb.toString().trim(), text[k])
+                while (k < masked.length && masked[k].isWhitespace()) k++
+                if (k < masked.length && (masked[k] == ':' || masked[k] == '=')) {
+                    classify(sb.toString().trim(), masked[k])
                 }
                 i = j + 1
                 continue
             }
             if (c.isLetter() || c == '_') {
                 val st = i
-                while (i < text.length && (text[i].isLetterOrDigit() || text[i] == '_')) i++
-                val key = text.substring(st, i)
+                while (i < masked.length && (masked[i].isLetterOrDigit() || masked[i] == '_')) i++
+                val key = masked.substring(st, i)
                 var k = i
-                while (k < text.length && text[k].isWhitespace()) k++
-                if (k < text.length && (text[k] == ':' || text[k] == '=')) {
-                    classify(key, text[k])
+                while (k < masked.length && masked[k].isWhitespace()) k++
+                if (k < masked.length && (masked[k] == ':' || masked[k] == '=')) {
+                    classify(key, masked[k])
                 }
                 continue
             }

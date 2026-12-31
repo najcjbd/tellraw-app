@@ -52,7 +52,7 @@ object EntityIdAliases {
         ),
         Alias(setOf("minecraft:experience_orb"), setOf("minecraft:xp_orb"), null),
         Alias(setOf("minecraft:experience_bottle"), setOf("minecraft:xp_bottle"), null),
-        Alias(setOf("minecraft:potion"), setOf("minecraft:splash_potion"), "投掷药水"),
+        Alias(setOf("minecraft:potion", "minecraft:splash_potion"), setOf("minecraft:splash_potion"), "投掷药水"),
         Alias(setOf("minecraft:trident"), setOf("minecraft:thrown_trident"), "投掷三叉戟"),
         Alias(setOf("minecraft:fishing_bobber"), setOf("minecraft:fishing_hook"), null),
         Alias(

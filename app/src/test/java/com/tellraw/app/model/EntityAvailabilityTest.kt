@@ -45,4 +45,14 @@ class EntityAvailabilityTest {
         assertNotNull(javaIssue)
         assertTrue(javaIssue!!.unsupportedHere)
     }
+
+    @Test
+    fun traderLlamaAndEnderCrystalBoundaries() {
+        // trader_llama 在基岩基线（1.14.60.5）前已存在，不应报 1.19.10 才加入
+        assertNull(EntityAvailability.minLabel("minecraft:trader_llama", EntityAvailability.Edition.BEDROCK))
+        assertNull(EntityAvailability.issue("minecraft:trader_llama", EntityAvailability.Edition.BEDROCK, b(1, 14, 60)))
+        // Java 1.8.9 旧 ID ender_crystal 尚未加入（1.9 才有）
+        assertNotNull(EntityAvailability.issue("minecraft:ender_crystal", EntityAvailability.Edition.JAVA, j(1, 8, 9)))
+        assertNull(EntityAvailability.issue("minecraft:ender_crystal", EntityAvailability.Edition.JAVA, j(1, 9)))
+    }
 }

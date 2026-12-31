@@ -1786,6 +1786,12 @@ object ExecuteConverter {
         params.addAll(extraParams)
         if (hasitemObjs.isNotEmpty()) {
             if (extraParams.isEmpty() && airExistence) {
+                if (kept.isNotEmpty()) {
+                    return dropAnd(
+                        reminders,
+                        "nbt 的空气槽存在性条件与选择器参数 ${kept.joinToString(",")} 同时取反时无法保持分组，已舍弃该条件"
+                    )
+                }
                 kw = if (cond.unless) "if" else "unless"
                 params.add("hasitem=$hasitem")
                 reminders.add(
@@ -1794,6 +1800,12 @@ object ExecuteConverter {
                         "，已转成基岩 \"$kw entity …[hasitem={item=air}]\"（基岩 item=air 表示该槽为空）"
                 )
             } else if (cond.unless && extraParams.isEmpty()) {
+                if (kept.isNotEmpty()) {
+                    return dropAnd(
+                        reminders,
+                        "\"unless + 物品 + 其他选择器参数 ${kept.joinToString(",")}\"语义为 NOT(全部同时成立)，基岩单个选择器无法表达，已舍弃该条件"
+                    )
+                }
                 if (hasitemObjs.size > 1) {
                     return dropAnd(reminders, "\"unless + 多个 nbt\"语义为 NOT(全部同时成立)，基岩 hasitem 数组是且关系、无法表达")
                 }

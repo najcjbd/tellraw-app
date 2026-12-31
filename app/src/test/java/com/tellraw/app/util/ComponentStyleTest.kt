@@ -210,7 +210,7 @@ class ComponentStyleTest {
     }
 
     @Test
-    fun bedrockResetsFormattingBeforeUnstyledSibling() {
+    fun bedrockIgnoresUnsupportedUnderlineAndStrikethroughAsColors() {
         val components = listOf(
             TextComponent(ComponentType.TEXT, "91", style = ComponentStyle(strikethrough = true)),
             TextComponent(
@@ -219,14 +219,16 @@ class ComponentStyleTest {
             ),
             TextComponent(ComponentType.SELECTOR, "@a")
         )
-        val bedrock = TextComponentHelper.convertToBedrockJson(components)
-        assertTrue(bedrock, bedrock.contains("§m91"))
-        assertTrue(bedrock, bedrock.contains("78"))
-        assertTrue("styled text 后应有 §r 复位：$bedrock", bedrock.contains("\"text\":\"§r\""))
+        val warnings = mutableListOf<String>()
+        val bedrock = TextComponentHelper.convertToBedrockJson(components, warnings = warnings)
+        // 基岩版 §m/§n 是颜色码，不能拿来表示删除线/下划线
+        assertFalse(bedrock, bedrock.contains("§m"))
+        assertFalse(bedrock, bedrock.contains("§n"))
         val arr = com.google.gson.JsonParser.parseString(bedrock).asJsonObject.getAsJsonArray("rawtext")
-        val selectorIndex = arr.indexOfFirst { it.asJsonObject.has("selector") }
-        assertTrue(selectorIndex > 0)
-        assertEquals("§r", arr[selectorIndex - 1].asJsonObject.get("text").asString)
+        assertEquals("91", arr[0].asJsonObject.get("text").asString)
+        assertEquals("78", arr[1].asJsonObject.get("text").asString)
+        assertTrue(warnings.toString(), warnings.any { it.contains("删除线") })
+        assertTrue(warnings.toString(), warnings.any { it.contains("下划线") })
     }
 
     @Test

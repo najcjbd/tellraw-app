@@ -769,16 +769,23 @@ object GridCommandPlanParser {
         ctx: ExecContext,
         notes: MutableList<String>
     ): Triple<Double, Double, Double> {
-        val left = xText.trim().removePrefix("^").toDoubleOrNull()
-            ?: return Triple(
+        fun localPart(raw: String): Double? {
+            val t = raw.trim()
+            if (!t.startsWith("^")) return null
+            val body = t.substring(1)
+            return if (body.isEmpty()) 0.0 else body.toDoubleOrNull()
+        }
+        val left = localPart(xText)
+        val up = localPart(yText)
+        val forward = localPart(zText)
+        if (left == null || up == null || forward == null) {
+            notes.add("局部坐标 ^ 需要三轴同时使用且数值有效；已按相对坐标 ~ 处理")
+            return Triple(
                 coord(xText, ctx.origin.first, notes),
                 coord(yText, ctx.origin.second, notes),
                 coord(zText, ctx.origin.third, notes)
             )
-        val up = yText.trim().removePrefix("^").toDoubleOrNull()
-            ?: return ctx.origin
-        val forward = zText.trim().removePrefix("^").toDoubleOrNull()
-            ?: return ctx.origin
+        }
         val yaw = Math.toRadians(ctx.yaw)
         val pitch = Math.toRadians(ctx.pitch)
         val baseY = ctx.origin.second + if (ctx.anchorEyes) eyeHeight(ctx.entity) else 0.0
@@ -787,9 +794,10 @@ object GridCommandPlanParser {
         val fz = cos(yaw) * cos(pitch)
         val lx = cos(yaw)
         val lz = sin(yaw)
-        val ux = sin(yaw) * sin(pitch)
+        // up = forward × left（x 轴是 ^left）：(-sin(yaw)sin(pitch), cos(pitch), cos(yaw)sin(pitch))
+        val ux = -sin(yaw) * sin(pitch)
         val uy = cos(pitch)
-        val uz = -cos(yaw) * sin(pitch)
+        val uz = cos(yaw) * sin(pitch)
         return Triple(
             ctx.origin.first + left * lx + up * ux + forward * fx,
             baseY + up * uy + forward * fy,

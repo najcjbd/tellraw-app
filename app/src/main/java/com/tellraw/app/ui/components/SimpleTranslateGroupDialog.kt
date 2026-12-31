@@ -496,6 +496,32 @@ internal fun restoreRowsFromJava(
  */
 private fun stripCommonSurrounding(rows: List<Row>): List<Row> {
     if (rows.size < 2) return rows
+    // Java 合并 extra 后每行可能只剩一个 TEXT 组件（"Hello A!" / "Hello B!" / 回退 "Hello !"）；
+    // 此时按字符串公共前后缀剥离，避免把整句都当成行内容。
+    if (rows.all { it.content.size == 1 && it.content[0] is WithArgDraft.Text }) {
+        val texts = rows.map { (it.content[0] as WithArgDraft.Text).text }
+        val minLen = texts.minOf { it.length }
+        var prefix = 0
+        while (prefix < minLen && texts.all { it[prefix] == texts[0][prefix] }) prefix++
+        var suffix = 0
+        while (suffix < minLen - prefix &&
+            texts.all { it[it.length - 1 - suffix] == texts[0][texts[0].length - 1 - suffix] }
+        ) suffix++
+        if (prefix > 0 || suffix > 0) {
+            val trimmed = texts.map { it.substring(prefix, it.length - suffix) }
+            if (trimmed.last().isEmpty() && trimmed.any { it.isNotEmpty() }) {
+                var out = rows.mapIndexed { i, row ->
+                    row.copy(
+                        content = listOf((row.content[0] as WithArgDraft.Text).copy(text = trimmed[i]))
+                    )
+                }
+                while (out.size > 1 && (out.last().content[0] as WithArgDraft.Text).text.isEmpty()) {
+                    out = out.dropLast(1)
+                }
+                return out.mapIndexed { i, row -> row.copy(id = "r$i") }
+            }
+        }
+    }
     val lists = rows.map { it.content }
     val minSize = lists.minOf { it.size }
     if (minSize < 2) return rows

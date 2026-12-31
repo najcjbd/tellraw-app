@@ -49,7 +49,7 @@ data class VersionSpec(val edition: Edition, val parts: List<Int>) : Comparable<
             val rawParts = t.split('.')
             // 每段都必须是纯数字；像 1.20.5-pre1 这种预发布号不能截断成 1.20
             if (rawParts.any { it.trim().let { x -> x.isEmpty() || x.any { ch -> !ch.isDigit() } } }) return null
-            val nums = rawParts.map { it.trim().toInt() }
+            val nums = rawParts.map { it.trim().toIntOrNull() ?: return null }
             if (nums.size < 2) return null
 
             if (explicit != null) return VersionSpec(explicit, nums)

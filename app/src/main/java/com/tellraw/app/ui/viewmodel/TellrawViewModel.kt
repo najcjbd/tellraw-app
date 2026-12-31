@@ -288,6 +288,8 @@ class TellrawViewModel @Inject constructor(
             
             // 加载历史记录
             historyRepository.init()
+            // 配置加载完成后再生成一次，避免恢复的草稿/恢复的输入仍按默认设置生成
+            generateCommands()
         }
     }
     
@@ -1205,6 +1207,28 @@ class TellrawViewModel @Inject constructor(
         }
     }
 
+    /** 进程重建后把 rememberSaveable 恢复的草稿回填到新的 ViewModel。 */
+    fun restoreDraft(selector: String, markers: String) {
+        var changed = false
+        if (_selectorInput.value.isBlank() && selector.isNotBlank()) {
+            _selectorInput.value = selector
+            changed = true
+        }
+        if (_messageInputWithMarkers.value.isBlank() && markers.isNotBlank()) {
+            _messageInputWithMarkers.value = markers
+            _messageInput.value = TextComponentHelper.stripComponentMarkers(
+                TextComponentHelper.removeSimpleTranslateBlocks(markers)
+            )
+            lastMessageInput = _messageInput.value
+            changed = true
+        }
+        if (changed) {
+            detectSelectorType()
+            detectAndCountMNCodes(_messageInput.value)
+            generateCommands()
+        }
+    }
+
     /** 把网格里的选择器/整条命令/多行 tag 方案安全写回主界面，避免把多行命令塞进选择器框。 */
     fun applyGridWriteBack(text: String): Boolean {
         val nbtSyntax = com.tellraw.app.util.VersionDiff.NbtSyntax.from(_nbtSyntax.value)
@@ -1231,6 +1255,14 @@ class TellrawViewModel @Inject constructor(
         if (parsed != null && parsed.selector != null) {
             _selectorInput.value = parsed.selector
             detectSelectorType()
+            // 写回的是完整命令：旧的 Simpler translate 参数表不再适用，必须清掉，避免把旧 token 又插回去
+            setSimpleBlockJson("")
+            _simpleBlockActive.value = false
+            _simpleTranslateWarnings.value = emptyList()
+            if (simpleForcedTextMode) {
+                simpleForcedTextMode = false
+                _defaultUseText.value = true
+            }
             val markers = TextComponentHelper.componentsToText(parsed.components)
             _messageInputWithMarkers.value = appendSimpleToken(markers)
             _messageInput.value = TextComponentHelper.stripComponentMarkers(
@@ -1244,6 +1276,10 @@ class TellrawViewModel @Inject constructor(
                 }
             ) {
                 _defaultUseText.value = false
+                viewModelScope.launch {
+                    settingsRepository.setDefaultUseText(false)
+                    settingsRepository.saveConfig()
+                }
             }
             detectAndCountMNCodes(_messageInput.value)
             val prefix = parsed.executePrefix.orEmpty()
@@ -2438,8 +2474,9 @@ class TellrawViewModel @Inject constructor(
                     appendToFile(file, historyList)
                 }
                 
-                // 更新文件名设置
+                // 更新文件名设置（同时同步 HistoryRepository，避免它之后写配置时把旧文件名写回）
                 settingsRepository.setHistoryStorageFilename(newFilename)
+                historyRepository.setStorageFilename(newFilename)
                 _historyStorageFilename.value = newFilename
                 
                 _writeFileMessage.value = context.getString(R.string.write_success, historyList.size)

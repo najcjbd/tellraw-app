@@ -142,4 +142,11 @@ class EntityIdAliasesTest {
         assertNull(EntityIdAliases.detectMixedEditionIds("@e[type=minecraft:villager,type=minecraft:villager_v2]"))
     }
 
+
+    @Test
+    fun splashPotionIsModernJavaIdNotLegacyPotion() {
+        assertEquals("minecraft:splash_potion", EntityIdAliases.canonical("minecraft:splash_potion"))
+        assertEquals("minecraft:splash_potion", EntityIdAliases.toJava("minecraft:splash_potion"))
+        assertEquals("minecraft:splash_potion", EntityIdAliases.toBedrock("minecraft:splash_potion"))
+    }
 }

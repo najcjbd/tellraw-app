@@ -154,4 +154,21 @@ class SimpleTranslateRestoreTest {
         assertEquals(listOf("A"), restored.rows[0].content.map { (it as WithArgDraft.Text).text })
         assertEquals(listOf("B"), restored.rows[1].content.map { (it as WithArgDraft.Text).text })
     }
+
+    @Test
+    fun javaRestoreStripsSurroundingPrefixSuffixFromSingleTextRows() {
+        val result = plan(
+            Table(rows = listOf(
+                Row(params = "tag=a", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "tag=b", content = listOf(WithArgDraft.Text("B")))
+            )),
+            """{"text":"Hello ","extra":[{"translate":"__simpler_translate__"},{"text":"!"}]}""",
+            """{"rawtext":[{"text":"Hello "},{"translate":"__simpler_translate__"},{"text":"!"}]}""",
+            fallback = true
+        )
+        val restored = restoreRowsFromJava(result.java.joinToString("\n"), null, VersionDiff.NbtSyntax.MODERN)
+        assertEquals("rows=${restored.rows}", 2, restored.rows.size)
+        assertEquals(listOf("A"), restored.rows[0].content.map { (it as WithArgDraft.Text).text })
+        assertEquals(listOf("B"), restored.rows[1].content.map { (it as WithArgDraft.Text).text })
+    }
 }

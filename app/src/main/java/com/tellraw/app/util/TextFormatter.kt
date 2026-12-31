@@ -203,7 +203,11 @@ object TextFormatter {
         if (parseMarkers && text.contains(TextComponentHelper.MARKER_START) && text.contains(TextComponentHelper.MARKER_END)) {
             // 使用新的文本组件转换逻辑
             val components = TextComponentHelper.parseTextComponents(text)
-            if (components.any { it.type != TextComponentHelper.ComponentType.TEXT }) {
+            if (components.any {
+                    it.type != TextComponentHelper.ComponentType.TEXT ||
+                        !it.style.isEmpty() || it.subComponents.isNotEmpty()
+                }
+            ) {
                 return TextComponentHelper.convertToJavaJson(components, mNHandling, mnCFEnabled, context, warnings, separatorAsTextComponent, nbtSyntax, bedrockColorToRgb, target)
             }
             // 全是 TEXT 组件：说明这两个字符只是用户手打的普通字符（不是合法组件标记）。
@@ -493,7 +497,11 @@ object TextFormatter {
         if (parseMarkers && text.contains(TextComponentHelper.MARKER_START) && text.contains(TextComponentHelper.MARKER_END)) {
             // 使用新的文本组件转换逻辑
             val components = TextComponentHelper.parseTextComponents(text)
-            if (components.any { it.type != TextComponentHelper.ComponentType.TEXT }) {
+            if (components.any {
+                    it.type != TextComponentHelper.ComponentType.TEXT ||
+                        !it.style.isEmpty() || it.subComponents.isNotEmpty()
+                }
+            ) {
                 return TextComponentHelper.convertToBedrockJson(components, mNHandling, mnCFEnabled, context, warnings, nbtSyntax, target)
             }
             // 理由同 convertToJavaJson：全是 TEXT 时这两个字符只是普通字符，
