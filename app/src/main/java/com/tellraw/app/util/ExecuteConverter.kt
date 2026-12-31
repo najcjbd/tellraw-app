@@ -2438,30 +2438,45 @@ object ExecuteConverter {
                 }
                 objs.addAll(mapping.items)
             } else {
-                val h = ExecCondSupport.parseHasitemObject(value.removeSurrounding("{", "}"))
-                val plainItem = h.item?.trim()?.removeSurrounding("\"")?.let { ExecCondSupport.stripNs(it) }.orEmpty()
-                if (plainItem.equals("air", ignoreCase = true)) {
-                    reminders.add("hasitem（$value）的 item=air 表示空槽，Java 选择器无法表达；已移除该条件")
+                val objects = parseHasitemValue(value)
+                if (objects == null) {
+                    reminders.add("hasitem（$value）结构无法解析，已从 Java 选择器移除该条件")
                     continue
                 }
-                if (h.quantity in setOf("0", "0..0")) {
-                    reminders.add("hasitem（$value）的 quantity=0 表示没有该物品，Java 选择器无法表达；已移除该条件")
-                    continue
+                for (obj in objects) {
+                    val h = ExecCondSupport.parseHasitemObject(obj)
+                    if (h.reason != null) {
+                        reminders.add("hasitem（$obj）无法解析，已移除该条件")
+                        continue
+                    }
+                    val plainItem = h.item?.trim()?.removeSurrounding("\"")
+                        ?.let { ExecCondSupport.stripNs(it) }.orEmpty()
+                    val absenceLike = plainItem.equals("air", ignoreCase = true) ||
+                        h.quantity in setOf("0", "0..0", "0..")
+                    if (absenceLike) {
+                        val conv = hasitemToJavaConditionTokens(
+                            obj, enclosingUnless = false, target = "@s",
+                            reminders = reminders, nbtSyntax = nbtSyntax
+                        )
+                        if (conv != null) extra.addAll(conv)
+                        continue
+                    }
+                    if (h.quantity != null && h.quantity.toIntOrNull() == null) {
+                        reminders.add(
+                            "hasitem（$obj）的 quantity=${h.quantity} 不是单值，Java 选择器 nbt 无法精确表达；已移除该条件"
+                        )
+                        continue
+                    }
+                    val legacy = nbtSyntax == VersionDiff.NbtSyntax.LEGACY
+                    val nbt = ExecCondSupport.hasitemObjectToJavaNbt(
+                        obj, legacyCount = legacy, legacySlots = legacy
+                    )
+                    if (nbt == null) {
+                        reminders.add("hasitem（$obj）无法映射到 Java nbt，已移除该条件")
+                        continue
+                    }
+                    objs.add(nbt)
                 }
-                if (h.quantity == "0..") {
-                    reminders.add("hasitem（$value）的 quantity=0.. 不做过滤，已移除该条件")
-                    continue
-                }
-                val legacy = nbtSyntax == VersionDiff.NbtSyntax.LEGACY
-                val nbt = ExecCondSupport.hasitemObjectToJavaNbt(
-                    value.removeSurrounding("{", "}"), legacyCount = legacy, legacySlots = legacy
-                )
-                if (nbt == null) {
-                    reminders.add("hasitem（$value）无法映射到 Java nbt，已原样保留该参数（Java 可能不支持）")
-                    kept.add(p)
-                    continue
-                }
-                objs.add(nbt)
             }
         }
         val merged = if (direction == Direction.JAVA_TO_BEDROCK) {

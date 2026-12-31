@@ -2520,14 +2520,19 @@ fun FileExistsDialog(
  * 文件夹选择器对话框（替代SAF）
  * 使用传统的文件管理器界面，只允许选择文件夹
  */
+private fun defaultStorageRootPath(): String =
+    runCatching { android.os.Environment.getExternalStorageDirectory()?.absolutePath }
+        .getOrNull()?.takeIf { it.isNotBlank() } ?: "/"
+
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun DirectoryPickerDialog(
-    initialPath: String = "/storage/emulated/0",
+    initialPath: String? = null,
     onDismiss: () -> Unit,
     onDirectorySelected: (String) -> Unit
 ) {
-    var currentPath by rememberSaveable(initialPath) { mutableStateOf(initialPath) }
+    val rootPath = remember { initialPath ?: defaultStorageRootPath() }
+    var currentPath by rememberSaveable(initialPath) { mutableStateOf(rootPath) }
     var directories by remember { mutableStateOf<List<String>>(emptyList()) }
     val configuration = androidx.compose.ui.platform.LocalConfiguration.current
     val isLandscape = configuration.orientation == android.content.res.Configuration.ORIENTATION_LANDSCAPE
@@ -2867,11 +2872,12 @@ fun DirectoryPickerDialog(
  */
 @Composable
 fun ImageFilePickerDialog(
-    initialPath: String = "/storage/emulated/0",
+    initialPath: String? = null,
     onDismiss: () -> Unit,
     onImageSelected: (String) -> Unit
 ) {
-    var currentPath by rememberSaveable(initialPath) { mutableStateOf(initialPath) }
+    val rootPath = remember { initialPath ?: defaultStorageRootPath() }
+    var currentPath by rememberSaveable(initialPath) { mutableStateOf(rootPath) }
     var entries by remember { mutableStateOf<List<java.io.File>>(emptyList()) }
     val imageExt = setOf("png", "jpg", "jpeg", "webp", "bmp")
 
@@ -2906,7 +2912,7 @@ fun ImageFilePickerDialog(
                         val parent = java.io.File(currentPath).parent
                         if (parent != null) currentPath = parent
                     }) { Text("上一级") }
-                    TextButton(onClick = { currentPath = "/storage/emulated/0" }) { Text("存储根目录") }
+                    TextButton(onClick = { currentPath = rootPath }) { Text("存储根目录") }
                 }
                 LazyColumn(Modifier.heightIn(max = 420.dp)) {
                     items(entries, key = { it.absolutePath }) { f ->

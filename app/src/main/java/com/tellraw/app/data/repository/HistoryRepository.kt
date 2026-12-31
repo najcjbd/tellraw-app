@@ -98,8 +98,8 @@ class HistoryRepository @Inject constructor(
                     // 只有当配置文件被修改时才重新加载
                     if (lastModified > _configFileLastModified) {
                         val json = configFile.readText()
-                        val storageUri = extractJsonValue(json, "history_storage_uri")
-                        val storageFilename = extractJsonValue(json, "history_storage_filename")
+                        val storageUri = extractConfigValue(json, "history_storage_uri")
+                        val storageFilename = extractConfigValue(json, "history_storage_filename")
 
                         _storageUri.value = storageUri?.takeIf { it.isNotEmpty() }
                         _storageFilename.value = storageFilename?.takeIf { it.isNotEmpty() } ?: DEFAULT_FILENAME
@@ -140,33 +140,25 @@ class HistoryRepository @Inject constructor(
             "history_storage_filename" to _storageFilename.value
         )
         fun freshJson(): String =
-            "{\n" + keys.joinToString(",\n") { "  \"${it.first}\": \"${it.second}\"" } + "\n}"
+            "{\n" + keys.joinToString(",\n") { "  \"${it.first}\": \"${jsonEscape(it.second)}\"" } + "\n}"
 
         if (existing.isBlank()) return freshJson()
         var out = existing
         for ((k, v) in keys) {
-            val re = Regex("\"${Regex.escape(k)}\"\\s*:\\s*\"[^\"]*\"")
+            val escaped = jsonEscape(v)
+            val re = Regex("\"${Regex.escape(k)}\"\\s*:\\s*\"(?:[^\"\\\\]|\\\\.)*\"")
             out = when {
-                re.containsMatchIn(out) -> re.replace(out) { "\"$k\": \"$v\"" }
+                re.containsMatchIn(out) -> re.replace(out) { "\"$k\": \"$escaped\"" }
                 else -> {
                     val close = out.lastIndexOf('}')
                     if (close < 0) return freshJson()
                     val head = out.substring(0, close).trimEnd()
                     val sep = if (head.endsWith("{")) "\n" else ",\n"
-                    head + sep + "  \"$k\": \"$v\"\n" + out.substring(close)
+                    head + sep + "  \"$k\": \"$escaped\"\n" + out.substring(close)
                 }
             }
         }
         return out
-    }
-
-    /**
-     * 从JSON中提取值
-     */
-    private fun extractJsonValue(jsonString: String, key: String): String? {
-        val pattern = "\"$key\"\\s*:\\s*\"([^\"]*)\"".toRegex()
-        val match = pattern.find(jsonString)
-        return match?.groupValues?.get(1)?.trim()
     }
     
     /**

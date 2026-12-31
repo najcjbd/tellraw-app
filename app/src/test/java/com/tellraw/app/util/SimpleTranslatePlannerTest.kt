@@ -661,7 +661,8 @@ class SimpleTranslatePlannerTest {
     }
 
     @Test
-    fun bedrockConditionalDoesNotWarnForDisjointTeamRows() {
+    fun bedrockConditionalDoesNotAssumeTeamExclusivity() {
+        // team 只在 Java 选择器存在；基岩没有 team 参数，过滤后两行会退化成同一选择器，不能当互斥
         val result = plan(
             Table(
                 rows = listOf(
@@ -671,7 +672,8 @@ class SimpleTranslatePlannerTest {
             ),
             includeDefaultFallback = false
         )
-        assertFalse(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("重叠") })
+        assertFalse(result.bedrock.joinToString("\n"), result.bedrock.any { it.contains("team=!") })
     }
 
     @Test
@@ -865,5 +867,23 @@ class SimpleTranslatePlannerTest {
         )
         assertTrue(result.java[1], result.java[1].contains("unless entity @s[tag=!a]"))
         assertFalse(result.warnings.toString(), result.warnings.any { it.contains("无法精确表达反选参数") })
+    }
+
+    @Test
+    fun bedrockOldTargetConditionalUsesPlainTellrawPerRow() {
+        val result = plan(
+            Table(rows = listOf(
+                Row(params = "tag=a", content = listOf(WithArgDraft.Text("A"))),
+                Row(params = "tag=b", content = listOf(WithArgDraft.Text("B")))
+            )),
+            includeDefaultFallback = false,
+            target = VersionSpec(VersionSpec.Edition.BEDROCK, listOf(1, 19, 40))
+        )
+        assertEquals(2, result.bedrock.size)
+        assertTrue(result.bedrock[0], result.bedrock[0].startsWith("tellraw @a[tag=a] "))
+        assertTrue(result.bedrock[1], result.bedrock[1].startsWith("tellraw @a[tag=b] "))
+        assertTrue(result.bedrock.joinToString("\n"), result.bedrock.none { it.contains("\"%%2\"") })
+        assertTrue(result.bedrock.joinToString("\n"), result.bedrock.none { it.contains("execute ") })
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("不支持 execute") })
     }
 }
