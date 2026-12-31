@@ -718,4 +718,44 @@ class ExecuteConverterAuditTest {
         assertFalse(text, text.contains("nbt="))
         assertTrue(notes.toString(), notes.any { it.contains("quantity=5..") && it.contains("移除") })
     }
+
+    @Test
+    fun legacyModifierHasitemNonPlayerUsesHandItems() {
+        val reminders = mutableListOf<String>()
+        val out = ExecuteConverter.convertExecutePrefix(
+            "execute as @e[type=zombie,hasitem={item=diamond_sword,location=slot.weapon.mainhand}]",
+            Direction.BEDROCK_TO_JAVA,
+            reminders,
+            VersionDiff.NbtSyntax.LEGACY
+        )
+        val text = out.orEmpty()
+        assertTrue(text, text.contains("HandItems"))
+        assertFalse(text, text.contains("SelectedItem"))
+        assertFalse(text, text.contains("equipment"))
+        assertTrue(reminders.toString(), reminders.any { it.contains("HandItems/ArmorItems") })
+    }
+
+    @Test
+    fun executeSelectorEntityIdRespectsTargetVersion() {
+        val v115 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 15, 2)
+        )
+        val r1 = mutableListOf<String>()
+        val out115 = ExecuteConverter.convertExecutePrefix(
+            "execute as @e[type=zombie_pigman] run say hi",
+            Direction.BEDROCK_TO_JAVA, r1, VersionDiff.NbtSyntax.MODERN, v115
+        ).orEmpty()
+        assertTrue(out115, out115.contains("type=minecraft:zombie_pigman"))
+        assertFalse(out115, out115.contains("zombified_piglin"))
+
+        val v120 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val r2 = mutableListOf<String>()
+        val out120 = ExecuteConverter.convertExecutePrefix(
+            "execute as @e[type=zombie_pigman] run say hi",
+            Direction.BEDROCK_TO_JAVA, r2, VersionDiff.NbtSyntax.MODERN, v120
+        ).orEmpty()
+        assertTrue(out120, out120.contains("type=minecraft:zombified_piglin"))
+    }
 }

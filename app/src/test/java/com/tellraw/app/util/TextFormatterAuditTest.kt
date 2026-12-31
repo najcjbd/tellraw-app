@@ -107,4 +107,46 @@ class TextFormatterAuditTest {
         assertTrue(json, json.contains("\"color\":\"green\""))
         assertTrue(json, json.contains("\"score\""))
     }
+
+    @Test
+    fun oldJavaTargetDowngradesHexColorsToLegacyNames() {
+        val old = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 15, 2)
+        )
+        val warnings = mutableListOf<String>()
+        val json = TextFormatter.convertToJavaJson(
+            "§gX", "font", false, null, warnings, false,
+            VersionDiff.NbtSyntax.MODERN, true, old
+        )
+        assertTrue("1.15 应降级为旧颜色：$json", json.contains("yellow"))
+        assertFalse("1.15 不应出现 #RRGGBB：$json", json.contains("#"))
+        assertTrue(warnings.toString(), warnings.any { it.contains("1.16") })
+
+        val newJson = TextFormatter.convertToJavaJson(
+            "§gX", "font", false, null, null, false,
+            VersionDiff.NbtSyntax.MODERN, true,
+            com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 16, 1)
+            )
+        )
+        assertTrue(newJson, newJson.contains("#DDD605"))
+    }
+
+    @Test
+    fun componentHexStyleFallsBackForOldJavaTarget() {
+        val comp = TextComponentHelper.TextComponent(
+            ComponentType.TEXT, "X",
+            style = TextComponentHelper.ComponentStyle(color = "#FF0000")
+        )
+        val warnings = mutableListOf<String>()
+        val oldJson = TextComponentHelper.convertToJavaJson(
+            listOf(comp), warnings = warnings,
+            target = com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 15, 2)
+            )
+        )
+        assertTrue("旧版应使用最接近旧颜色：$oldJson", oldJson.contains("dark_red"))
+        assertFalse(oldJson, oldJson.contains("#FF0000"))
+        assertTrue(warnings.toString(), warnings.any { it.contains("十六进制颜色") })
+    }
 }

@@ -45,6 +45,45 @@ class EntityIdAliasesTest {
     }
 
     @Test
+    fun javaEntityIdsRespectVersionRenames() {
+        val v112 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 12, 2))
+        val v113 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 13, 2))
+        val v115 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 15, 2))
+        val v120 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 20, 4))
+
+        // 1.13 扁平化：1.12.2 只认旧 ID，1.13+ 只认新 ID（已在真实服务端验证）
+        assertEquals("minecraft:evocation_illager", EntityIdAliases.toJavaForVersion("minecraft:evoker", v112))
+        assertEquals("minecraft:evoker", EntityIdAliases.toJavaForVersion("minecraft:evocation_illager", v113))
+        assertEquals("minecraft:vindication_illager", EntityIdAliases.toJavaForVersion("minecraft:vindicator", v112))
+        assertEquals("minecraft:illusion_illager", EntityIdAliases.toJavaForVersion("minecraft:illusioner", v112))
+        assertEquals("minecraft:snowman", EntityIdAliases.toJavaForVersion("minecraft:snow_golem", v112))
+        assertEquals("minecraft:snow_golem", EntityIdAliases.toJavaForVersion("minecraft:snowman", v120))
+        assertEquals("minecraft:villager_golem", EntityIdAliases.toJavaForVersion("minecraft:iron_golem", v112))
+        assertEquals("minecraft:ender_crystal", EntityIdAliases.toJavaForVersion("minecraft:end_crystal", v112))
+        assertEquals("minecraft:eye_of_ender_signal", EntityIdAliases.toJavaForVersion("minecraft:eye_of_ender", v112))
+        assertEquals("minecraft:xp_bottle", EntityIdAliases.toJavaForVersion("minecraft:experience_bottle", v112))
+        assertEquals("minecraft:xp_orb", EntityIdAliases.toJavaForVersion("minecraft:experience_orb", v112))
+        assertEquals("minecraft:commandblock_minecart", EntityIdAliases.toJavaForVersion("minecraft:command_block_minecart", v112))
+
+        // 僵尸猪人改名是 1.16：1.13.2/1.15.2 仍用 zombie_pigman
+        assertEquals("minecraft:zombie_pigman", EntityIdAliases.toJavaForVersion("minecraft:zombified_piglin", v113))
+        assertEquals("minecraft:zombie_pigman", EntityIdAliases.toJavaForVersion("minecraft:zombified_piglin", v115))
+        assertEquals("minecraft:zombie_pigman", EntityIdAliases.toJavaForVersion("minecraft:zombie_pigman", v113))
+        assertEquals("minecraft:zombified_piglin", EntityIdAliases.toJavaForVersion("minecraft:zombie_pigman", v120))
+        assertEquals("minecraft:zombie_pigman", EntityIdAliases.toJavaForVersion("minecraft:zombified_piglin", v112))
+
+        // 1.8.9/1.9.4 的 type= 必须带命名空间（真服实测），1.11+ 可省略
+        val v189 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 8, 9))
+        val v194 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 9, 4))
+        val v111 = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 11, 2))
+        assertEquals("minecraft:zombie", EntityIdAliases.toJavaForVersion("zombie", v189))
+        assertEquals("minecraft:player", EntityIdAliases.toJavaForVersion("player", v189))
+        assertEquals("minecraft:zombie", EntityIdAliases.toJavaForVersion("zombie", v194))
+        assertEquals("zombie", EntityIdAliases.toJavaForVersion("zombie", v111))
+        assertEquals("zombie", EntityIdAliases.toJavaForVersion("zombie", v112))
+    }
+
+    @Test
     fun mixedEditionIdsWarn() {
         assertNull(EntityIdAliases.detectMixedEditionIds("@e[type=minecraft:zombified_piglin]"))
         assertNull(EntityIdAliases.detectMixedEditionIds("@e[type=minecraft:zombie]"))

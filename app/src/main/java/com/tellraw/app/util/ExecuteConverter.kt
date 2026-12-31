@@ -1,5 +1,6 @@
 package com.tellraw.app.util
 
+import com.tellraw.app.model.VersionSpec
 import com.google.gson.JsonArray
 import com.google.gson.JsonElement
 import com.google.gson.JsonObject
@@ -129,7 +130,8 @@ object ExecuteConverter {
         prefix: String,
         direction: Direction,
         reminders: MutableList<String>,
-        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN
+        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN,
+        versionTarget: VersionSpec? = null
     ): String? {
         val segs = parseSegments(prefix, reminders) ?: return null
         mergeSafetyNotice(segs, reminders)
@@ -147,7 +149,9 @@ object ExecuteConverter {
                     val selectorIndex = modifierSelectorIndex(seg.tokens)
                     seg.tokens.forEachIndexed { i, t ->
                         if (i == selectorIndex && t.startsWith("@")) {
-                            val (conv, cond) = convertModifierSelector(t, direction, reminders, nbtSyntax)
+                            val (conv, cond) = convertModifierSelector(
+                                t, direction, reminders, nbtSyntax, versionTarget
+                            )
                             toks.add(conv)
                             extra.addAll(cond)
                         } else {
@@ -178,7 +182,9 @@ object ExecuteConverter {
                     }
                     exec = applyModifier(toks, exec)
                 }
-                is Seg.Cond -> out.addAll(convertCondition(seg, direction, exec, reminders, nbtSyntax))
+                is Seg.Cond -> out.addAll(
+                    convertCondition(seg, direction, exec, reminders, nbtSyntax, versionTarget)
+                )
             }
         }
         return out.joinToString(" ")
@@ -642,7 +648,8 @@ object ExecuteConverter {
         direction: Direction,
         exec: ExecState,
         reminders: MutableList<String>,
-        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN
+        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN,
+        versionTarget: VersionSpec? = null
     ): List<String> {
         val out: CondOut = when (direction) {
             Direction.JAVA_TO_BEDROCK -> when (cond.name) {
@@ -669,7 +676,7 @@ object ExecuteConverter {
             }
         }
         return when (out) {
-            is CondOut.Out -> convertTypeIdsInTokens(out.tokens, direction, reminders)
+            is CondOut.Out -> convertTypeIdsInTokens(out.tokens, direction, reminders, versionTarget)
             CondOut.Drop -> emptyList()
         }
     }
@@ -2319,7 +2326,8 @@ object ExecuteConverter {
     private fun convertTypeParam(
         param: String,
         direction: Direction,
-        reminders: MutableList<String>
+        reminders: MutableList<String>,
+        versionTarget: VersionSpec? = null
     ): String {
         if (!param.startsWith("type=")) return param
         val raw = param.substringAfter('=').trim().removeSurrounding("\"")
@@ -2328,7 +2336,7 @@ object ExecuteConverter {
         val id = if (neg) raw.substring(1) else raw
         val converted = when (direction) {
             Direction.JAVA_TO_BEDROCK -> EntityIdAliases.toBedrock(id)
-            Direction.BEDROCK_TO_JAVA -> EntityIdAliases.toJava(id)
+            Direction.BEDROCK_TO_JAVA -> EntityIdAliases.toJavaForVersion(id, versionTarget)
         }
         if (converted == null) {
             reminders.add("实体 ID $id 无法用单一目标版本 ID 表达，已移除该 type 条件")
@@ -2345,14 +2353,15 @@ object ExecuteConverter {
     private fun convertTypeIdsInTokens(
         tokens: List<String>,
         direction: Direction,
-        reminders: MutableList<String>
+        reminders: MutableList<String>,
+        versionTarget: VersionSpec? = null
     ): List<String> = tokens.map { t ->
         if (!t.startsWith("@") || '[' !in t || !t.endsWith("]")) t
         else {
             val v = t.substringBefore('[')
             val body = t.substringAfter('[').dropLast(1)
             val parts = ExecCondSupport.splitTopLevel(body, ',')
-                .mapNotNull { p -> convertTypeParam(p, direction, reminders).takeIf { it.isNotBlank() } }
+                .mapNotNull { p -> convertTypeParam(p, direction, reminders, versionTarget).takeIf { it.isNotBlank() } }
             if (parts.isEmpty()) v else "$v[${parts.joinToString(",")}]"
         }
     }
@@ -2388,7 +2397,8 @@ object ExecuteConverter {
         token: String,
         direction: Direction,
         reminders: MutableList<String>,
-        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN
+        nbtSyntax: VersionDiff.NbtSyntax = VersionDiff.NbtSyntax.MODERN,
+        versionTarget: VersionSpec? = null
     ): Pair<String, List<String>> {        val unchanged = token to emptyList<String>()
         if (!token.startsWith("@") || !token.contains('[') || !token.endsWith("]")) return unchanged
         val varName = token.substringBefore('[')
@@ -2443,6 +2453,7 @@ object ExecuteConverter {
                     reminders.add("hasitem（$value）结构无法解析，已从 Java 选择器移除该条件")
                     continue
                 }
+                val entityKind = SelectorEntityKind.analyze(token)
                 for (obj in objects) {
                     val h = ExecCondSupport.parseHasitemObject(obj)
                     if (h.reason != null) {
@@ -2469,11 +2480,19 @@ object ExecuteConverter {
                     }
                     val legacy = nbtSyntax == VersionDiff.NbtSyntax.LEGACY
                     val nbt = ExecCondSupport.hasitemObjectToJavaNbt(
-                        obj, legacyCount = legacy, legacySlots = legacy
+                        obj, legacyCount = legacy, legacySlots = legacy, entityKind = entityKind
                     )
                     if (nbt == null) {
                         reminders.add("hasitem（$obj）无法映射到 Java nbt，已移除该条件")
                         continue
+                    }
+                    if (legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY &&
+                        (nbt.contains("HandItems") || nbt.contains("ArmorItems"))
+                    ) {
+                        reminders.add(
+                            "旧版（<1.20.5）非玩家没有 equipment 字段，已改用 HandItems/ArmorItems 近似；" +
+                                "Java nbt 列表匹配不区分具体槽位，请自行核对"
+                        )
                     }
                     objs.add(nbt)
                 }
@@ -2489,7 +2508,7 @@ object ExecuteConverter {
             objs.map { "nbt=$it" }
         }
         val keptOut = kept.mapNotNull { p ->
-            val c = convertTypeParam(p, direction, reminders)
+            val c = convertTypeParam(p, direction, reminders, versionTarget)
             c.takeIf { it.isNotBlank() }
         }
         val all = keptOut + merged

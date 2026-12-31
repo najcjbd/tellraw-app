@@ -335,30 +335,37 @@ object SimpleTranslatePlanner {
         val baseJavaSelector = javaSelector.ifBlank { "@a" }
         val baseBedrockSelector = bedrockSelector.ifBlank { "@a" }
         val java = mutableListOf<String>()
-
-        prepared.forEachIndexed { i, row ->
-            val value = i + 1
-            val rowSelector = appendScoresCondition(baseJavaSelector, "$objective=$value", warnings)
-            if (rowSelector == null) {
-                return@forEachIndexed
-            }
-            java.add(
-                javaAsCommand(
-                    rowSelector, "", emptyList(), row.javaJson, javaPrefix,
-                    context, nbtSyntax, target, warnings
-                )
+        val legacyJavaNoScores = target != null && target != VersionSpec.LATEST &&
+            target.edition == VersionSpec.Edition.JAVA && !target.atLeast(1, 13)
+        if (legacyJavaNoScores) {
+            warnings.add(
+                "目标 Java 版本 <1.13 的选择器不支持 scores=，无法按分数值筛选收信人；已跳过 Java 分数索引命令（基岩输出不受影响）"
             )
-        }
-        if (includeDefaultFallback) {
-            val defaultJava = replaceJavaMarker(javaMessageJson, null) ?: javaMessageJson
-            val filteredBase = filterJava(baseJavaSelector, context, nbtSyntax, target, warnings)
-            if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
-                warnings.add("目标版本不支持 execute；分数索引的越界/无分数回退无法排除已命中的玩家")
-            } else {
-                val base = javaPrefix?.trim()?.takeIf { it.isNotEmpty() } ?: "execute"
+        } else {
+            prepared.forEachIndexed { i, row ->
+                val value = i + 1
+                val rowSelector = appendScoresCondition(baseJavaSelector, "$objective=$value", warnings)
+                if (rowSelector == null) {
+                    return@forEachIndexed
+                }
                 java.add(
-                    "$base as $filteredBase unless entity @s[scores={$objective=1..$count}] run tellraw @s $defaultJava"
+                    javaAsCommand(
+                        rowSelector, "", emptyList(), row.javaJson, javaPrefix,
+                        context, nbtSyntax, target, warnings
+                    )
                 )
+            }
+            if (includeDefaultFallback) {
+                val defaultJava = replaceJavaMarker(javaMessageJson, null) ?: javaMessageJson
+                val filteredBase = filterJava(baseJavaSelector, context, nbtSyntax, target, warnings)
+                if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
+                    warnings.add("目标版本不支持 execute；分数索引的越界/无分数回退无法排除已命中的玩家")
+                } else {
+                    val base = javaPrefix?.trim()?.takeIf { it.isNotEmpty() } ?: "execute"
+                    java.add(
+                        "$base as $filteredBase unless entity @s[scores={$objective=1..$count}] run tellraw @s $defaultJava"
+                    )
+                }
             }
         }
 

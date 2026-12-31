@@ -93,6 +93,65 @@ object EntityIdAliases {
     fun isKnown(id: String): Boolean = ID_TO_GROUP.containsKey(n(id))
 
     /**
+     * Java 1.13 扁平化时的实体 ID 重命名（旧 -> 新）。
+     * 1.12.2 实测：旧 ID 有效 / 新 ID 报 invalid；1.13.2 实测相反。
+     */
+    private val JAVA_1_13_RENAMES: Map<String, String> = mapOf(
+        "minecraft:evocation_illager" to "minecraft:evoker",
+        "minecraft:vindication_illager" to "minecraft:vindicator",
+        "minecraft:illusion_illager" to "minecraft:illusioner",
+        "minecraft:snowman" to "minecraft:snow_golem",
+        "minecraft:villager_golem" to "minecraft:iron_golem",
+        "minecraft:ender_crystal" to "minecraft:end_crystal",
+        "minecraft:eye_of_ender_signal" to "minecraft:eye_of_ender",
+        "minecraft:xp_bottle" to "minecraft:experience_bottle",
+        "minecraft:xp_orb" to "minecraft:experience_orb",
+        "minecraft:commandblock_minecart" to "minecraft:command_block_minecart",
+        "minecraft:evocation_fangs" to "minecraft:evoker_fangs"
+    )
+
+    // 僵尸猪人 -> 僵尸猪灵是 1.16 才改的（1.13.2/1.15.2 实测仍只认 zombie_pigman）。
+    private val JAVA_1_16_RENAMES: Map<String, String> = mapOf(
+        "minecraft:zombie_pigman" to "minecraft:zombified_piglin"
+    )
+
+    /**
+     * 转成指定 Java 版本可用的实体 ID（含版本边界：
+     * <1.13 用扁平化前旧 ID，1.13–1.15 僵尸猪人仍用旧 ID，>=1.16 用 zombified_piglin）。
+     */
+    fun toJavaForVersion(id: String, target: VersionSpec?): String? {
+        val modern = toJava(id) ?: return null
+        if (target == null || target.edition != VersionSpec.Edition.JAVA || target == VersionSpec.LATEST) {
+            return modern
+        }
+        val t = n(modern)
+        val hadNamespace = modern.contains(':')
+        val normalized = JAVA_1_13_RENAMES[t]
+            ?: JAVA_1_16_RENAMES[t]
+            ?: if (t == "minecraft:zombie_pigman") "minecraft:zombified_piglin" else t
+        fun preserveNamespaceStyle(id: String, forceNamespace: Boolean): String {
+            // 1.8.9/1.9.4 实测 type= 必须带命名空间（如 type=minecraft:zombie / minecraft:player），
+            // 1.11.2 起才允许省略 minecraft:；发生版本改名时写全命名空间，未改名时保留用户原写法。
+            val needsNs = !target.atLeast(1, 11)
+            if ((needsNs || forceNamespace) && !id.contains(':')) return "minecraft:$id"
+            if (!hadNamespace && !needsNs && !forceNamespace && id.startsWith("minecraft:")) {
+                return id.removePrefix("minecraft:")
+            }
+            return id
+        }
+        if (target.atLeast(1, 13)) {
+            val resolved = if (!target.atLeast(1, 16) && normalized == "minecraft:zombified_piglin") {
+                "minecraft:zombie_pigman"
+            } else normalized
+            return preserveNamespaceStyle(resolved, forceNamespace = resolved != t)
+        }
+        val old13 = JAVA_1_13_RENAMES.entries.firstOrNull { it.value == normalized }?.key
+        val pre13raw = old13 ?: normalized
+        val pre13 = if (pre13raw == "minecraft:zombified_piglin") "minecraft:zombie_pigman" else pre13raw
+        return preserveNamespaceStyle(pre13, forceNamespace = old13 != null || pre13 != normalized)
+    }
+
+    /**
      * 转成 Java 版可用的 ID。无法用单一 Java ID 表达（如基岩统一的 boat）时返回 null，
      * 由调用方丢弃并提醒。
      */

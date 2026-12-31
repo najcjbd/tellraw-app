@@ -20,6 +20,12 @@ class FeatureGateTest {
         assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_STOPWATCH, v("1.21.11")))
         assertFalse(FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_SLOTS, v("26.2")))
         assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_SLOTS, v("26.3")))
+        // 旧版 Java 1.8–1.12 已经支持 team 选择器（1.12.2/1.11.2/1.8.9 实测）
+        assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.TEAM_PARAM, v("1.8.9")))
+        assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.TEAM_PARAM, v("1.12.2")))
+        // 十六进制文本颜色 Java 1.16+（1.15.2 实测 #RRGGBB 被忽略）
+        assertFalse(FeatureGate.isAvailable(FeatureGate.Feature.HEX_COLOR, v("1.15.2")))
+        assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.HEX_COLOR, v("1.16")))
     }
 
     @Test fun bedrockGates() {

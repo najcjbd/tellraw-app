@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material.icons.filled.ZoomOut
@@ -413,6 +414,7 @@ fun GridEditorScreen(
     var editingIsNew by rememberSaveable { mutableStateOf(false) }
     var showCoordEditor by rememberSaveable { mutableStateOf(false) }
     var showCustomManager by rememberSaveable { mutableStateOf(false) }
+    var showResetConfirm by rememberSaveable { mutableStateOf(false) }
     var showAvatarPicker by rememberSaveable { mutableStateOf(false) }
     var pickedAvatarPath by rememberSaveable { mutableStateOf<String?>(null) }
     val activity = context as? MainActivity
@@ -602,6 +604,41 @@ fun GridEditorScreen(
 
     // 自定义头像：只在用户填了本地头像路径时加载（不联网）
     // 内置实体头像（wiki EntitySprite），自定义头像优先
+    fun resetGrid() {
+        entities.clear()
+        persistEntities()
+        val resetSelector = selectorFromMain.ifBlank { "@a" }
+        selectorText = resetSelector
+        lastSyncedMainSelector = selectorFromMain
+        conditions = ""
+        worldDimension = "minecraft:overworld"
+        worldBiome = ""
+        worldLoaded = true
+        worldBlocks = ""
+        worldFunctions = ""
+        worldStopwatches = ""
+        dimensionStates = mapOf("minecraft:overworld" to GridDimensionState())
+        executorUid = null
+        useExecutorOrigin = true
+        manualOX = "0"
+        manualOY = "-60"
+        manualOZ = "0"
+        viewport = Viewport()
+        jumpX = "0"
+        jumpZ = "0"
+        tellrawPreviewInput = ""
+        writeBackNotice = "已重置网格"
+        randomNonce++
+        editing = null
+        editingIsNew = false
+        showEditor = false
+        showCoordEditor = false
+        showExecutorPicker = false
+        showWorldSettings = false
+        showDimensionMenu = false
+        settingsStore.save(GridUiSettings(selector = resetSelector))
+    }
+
     val builtinAvatarMap = remember(entities.map { it.uid to it.id }) {
         entities.associate { e -> e.uid to EntityAvatars.load(context, e.id) }
     }
@@ -646,13 +683,27 @@ fun GridEditorScreen(
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            Text(
-                "目标版本：" + (targetSpec?.let {
-                    (if (it.edition == VersionSpec.Edition.JAVA) "Java " else "基岩 ") +
-                        it.parts.joinToString(".")
-                } ?: "-1（最新）"),
-                style = MaterialTheme.typography.labelLarge
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    "目标版本：" + (targetSpec?.let {
+                        (if (it.edition == VersionSpec.Edition.JAVA) "Java " else "基岩 ") +
+                            it.parts.joinToString(".")
+                    } ?: "-1（最新）"),
+                    style = MaterialTheme.typography.labelLarge,
+                    modifier = Modifier.weight(1f)
+                )
+                OutlinedButton(
+                    onClick = { showResetConfirm = true },
+                    contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp)
+                ) {
+                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("重置网格", style = MaterialTheme.typography.labelMedium)
+                }
+            }
 
             // ---- x/z 跳转 + 缩放 ----
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -931,6 +982,14 @@ fun GridEditorScreen(
                         )
                     }
                 }
+                if (entities.isEmpty()) {
+                    Text(
+                        "长按空白处添加实体",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.align(Alignment.Center)
+                    )
+                }
                 Text(
                     "长按空白放置 · 长按实体重配 · 点实体改坐标 · 拖动移动 · 双指缩放",
                     style = MaterialTheme.typography.labelSmall,
@@ -981,16 +1040,13 @@ fun GridEditorScreen(
                 verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 OutlinedButton(onClick = { showWorldSettings = true }) { Text("世界条件…") }
-                Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = {
                     importCommandLauncher.launch(arrayOf("text/plain", "text/*", "application/octet-stream"))
                 }) { Text(stringResource(R.string.grid_import_command)) }
-                Spacer(Modifier.width(8.dp))
                 OutlinedButton(onClick = {
                     tellrawPreviewInput = selectorText
                     showTellrawPreview = true
                 }) { Text("Tellraw 预览") }
-                Spacer(Modifier.width(8.dp))
                 Box {
                     OutlinedButton(onClick = { showDimensionMenu = true }) {
                         Text("维度：${worldDimension.ifBlank { "minecraft:overworld" }}")
@@ -1011,9 +1067,7 @@ fun GridEditorScreen(
                             }
                     }
                 }
-                Spacer(Modifier.width(8.dp))
                 TextButton(onClick = { randomNonce++ }) { Text("重新随机") }
-                Spacer(Modifier.width(8.dp))
                 Text(
                     "维度=${worldState.dimension} 群系=${worldState.biome.ifBlank { "未设置" }} " +
                         "方块=${worldState.blocks.size} 函数=${worldState.functions.size}",
@@ -1112,6 +1166,23 @@ fun GridEditorScreen(
                 }
             }
         }
+    }
+
+    if (showResetConfirm) {
+        AlertDialog(
+            onDismissRequest = { showResetConfirm = false },
+            title = { Text("重置网格") },
+            text = { Text("将清空所有已放置实体、当前选择器/条件、世界条件、执行者与视角设置；自定义实体保留。") },
+            confirmButton = {
+                TextButton(onClick = {
+                    showResetConfirm = false
+                    resetGrid()
+                }) { Text("重置", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = {
+                TextButton(onClick = { showResetConfirm = false }) { Text("取消") }
+            }
+        )
     }
 
     if (showTellrawPreview) {

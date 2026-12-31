@@ -213,6 +213,11 @@ object TextFormatter {
             plainText = components.joinToString("") { it.content }
         }
         
+        // 旧版 Java（<1.16）不支持 #RRGGBB：即使开了精确 RGB 也只能降级为近似旧颜色
+        val useRgb = bedrockColorToRgb && JavaColorCompat.supportsHex(target)
+        if (bedrockColorToRgb && !useRgb && Regex("§[ghijpqstuv]|§[mn]_[cf]").containsMatchIn(plainText)) {
+            warnings?.add("目标 Java <1.16 不支持 #RRGGBB 精确颜色；基岩独有颜色码已改用最接近的旧版颜色")
+        }
         // 原有的转换逻辑（向后兼容）
         var jsonText = plainText
         var currentFormat = mutableMapOf<String, Any>()
@@ -231,7 +236,7 @@ object TextFormatter {
         // §v material_resin (235,114,20) -> §c red [橙红色，RGB值接近红色]
         // 注意：§m/§n不在此处转换，保持其独特的处理逻辑
         // bedrockColorToRgb=true（默认）时**不做**近似替换：保留 §g..§v，后面按精确 RGB 处理。
-        if (!bedrockColorToRgb) {
+        if (!useRgb) {
             jsonText = jsonText.replace("§g", "§e")
             jsonText = jsonText.replace("§h", "§f")
             jsonText = jsonText.replace("§i", "§f")
@@ -351,7 +356,7 @@ object TextFormatter {
                     }
                 }
                 // 基岩版独有颜色（§g..§v）：bedrockColorToRgb 时写**精确 RGB**（Java 支持 color:"#RRGGBB"）
-                else if (bedrockColorToRgb && code.length == 2 && code[1] in VersionDiff.BEDROCK_ONLY_COLOR_RGB) {
+                else if (useRgb && code.length == 2 && code[1] in VersionDiff.BEDROCK_ONLY_COLOR_RGB) {
                     currentFormat["color"] = VersionDiff.BEDROCK_ONLY_COLOR_RGB.getValue(code[1])
                 }
                 // §m_f/§m_c/§n_f/§n_c格式（优先处理，因为它们是4字符代码）
@@ -363,7 +368,7 @@ object TextFormatter {
                         }
                         "§m_c" -> {
                             // 颜色方式：material_redstone（bedrockColorToRgb 时用精确 RGB）
-                            currentFormat["color"] = if (bedrockColorToRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('m') else "dark_red"
+                            currentFormat["color"] = if (useRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('m') else "dark_red"
                         }
                         "§n_f" -> {
                             // 下划线（字体方式）：添加 underlined
@@ -371,7 +376,7 @@ object TextFormatter {
                         }
                         "§n_c" -> {
                             // 颜色方式：material_copper（bedrockColorToRgb 时用精确 RGB）
-                            currentFormat["color"] = if (bedrockColorToRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('n') else "red"
+                            currentFormat["color"] = if (useRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('n') else "red"
                         }
                     }
                 }
@@ -386,7 +391,7 @@ object TextFormatter {
                                 currentFormat["strikethrough"] = true
                             } else {
                                 // 颜色方式：基岩 material_redstone。bedrockColorToRgb 时用精确 RGB
-                                currentFormat["color"] = if (bedrockColorToRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('m') else "dark_red"
+                                currentFormat["color"] = if (useRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('m') else "dark_red"
                             }
                         }
                         "§n" -> {
@@ -395,7 +400,7 @@ object TextFormatter {
                                 currentFormat["underlined"] = true
                             } else {
                                 // 颜色方式：基岩 material_copper。bedrockColorToRgb 时用精确 RGB
-                                currentFormat["color"] = if (bedrockColorToRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('n') else "red"
+                                currentFormat["color"] = if (useRgb) VersionDiff.BEDROCK_MN_COLOR_RGB.getValue('n') else "red"
                             }
                         }
                         "§o" -> currentFormat["italic"] = true  // 斜体

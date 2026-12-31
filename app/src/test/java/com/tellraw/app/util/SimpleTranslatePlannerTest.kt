@@ -886,4 +886,23 @@ class SimpleTranslatePlannerTest {
         assertTrue(result.bedrock.joinToString("\n"), result.bedrock.none { it.contains("execute ") })
         assertTrue(result.warnings.toString(), result.warnings.any { it.contains("不支持 execute") })
     }
+
+    @Test
+    fun scoreModeOldJavaTargetSkipsUnsupportedJavaCommandsButKeepsBedrock() {
+        val result = plan(
+            Table(
+                rows = listOf(
+                    Row(content = listOf(WithArgDraft.Text("A"))),
+                    Row(content = listOf(WithArgDraft.Text("B")))
+                ),
+                scoreMode = true,
+                scoreObjective = "t"
+            ),
+            includeDefaultFallback = false,
+            target = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 12, 2))
+        )
+        assertTrue(result.java.toString(), result.java.isEmpty())
+        assertTrue(result.bedrock.isNotEmpty())
+        assertTrue(result.warnings.toString(), result.warnings.any { it.contains("<1.13") && it.contains("scores") })
+    }
 }
