@@ -323,4 +323,94 @@ class GridConditionAuditTest {
         assertTrue(blk.notes.joinToString(), blk.ok)
         assertTrue(blk.notes.joinToString(), blk.notes.any { it.contains("grass_block") && it.contains("grass") })
     }
+
+
+    @Test
+    fun filteredAndContentsSlotSourcesAreEvaluated() {
+        val p = EditableGridEntity(
+            uid = "p", id = "minecraft:player", equipment = "mainhand=minecraft:diamond_sword"
+        ).toGridEntity()
+        val ok = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:"minecraft:diamond_sword"}}""",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(ok.notes.joinToString(), ok.ok)
+        val bad = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:"minecraft:stone"}}""",
+            entity = p, all = listOf(p)
+        )
+        assertFalse(bad.ok)
+        val countOk = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:["minecraft:diamond_sword"],count:{min:1,max:1}}}""",
+            entity = p, all = listOf(p)
+        )
+        assertTrue(countOk.notes.joinToString(), countOk.ok)
+        val countBad = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:"minecraft:diamond_sword",count:{min:2}}}""",
+            entity = p, all = listOf(p)
+        )
+        assertFalse(countBad.ok)
+        val box = EditableGridEntity(
+            uid = "b", id = "minecraft:player",
+            equipment = "mainhand=minecraft:shulker_box{container:[{slot:0,item:{id:\"minecraft:stone\",count:2}}]}"
+        ).toGridEntity()
+        val contents = eval(
+            """if slots entity @s {type:"contents",slot_source:{type:"slot_range",slots:"weapon"},component:"container"}""",
+            entity = box, all = listOf(box)
+        )
+        assertTrue(contents.notes.joinToString(), contents.ok)
+        val contentsItem = eval(
+            """if items entity @s {type:"contents",slot_source:{type:"slot_range",slots:"weapon"},component:"container"} minecraft:stone""",
+            entity = box, all = listOf(box)
+        )
+        assertTrue(contentsItem.notes.joinToString(), contentsItem.ok)
+        val contentsBadItem = eval(
+            """if items entity @s {type:"contents",slot_source:{type:"slot_range",slots:"weapon"},component:"container"} minecraft:diamond""",
+            entity = box, all = listOf(box)
+        )
+        assertFalse(contentsBadItem.ok)
+        val emptyBox = EditableGridEntity(
+            uid = "e", id = "minecraft:player",
+            equipment = "mainhand=minecraft:shulker_box{container:[]}"
+        ).toGridEntity()
+        val emptyContents = eval(
+            """if slots entity @s {type:"contents",slot_source:{type:"slot_range",slots:"weapon"},component:"container"}""",
+            entity = emptyBox, all = listOf(emptyBox)
+        )
+        assertFalse(emptyContents.ok)
+    }
+
+    @Test
+    fun filteredSlotSourceMatchesRealSlotRangeAndEmptyPredicateSemantics() {
+        val offhand = EditableGridEntity(
+            uid = "o", id = "minecraft:player",
+            equipment = "offhand=minecraft:diamond_sword"
+        ).toGridEntity()
+        val weaponFilter = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:"minecraft:diamond_sword"}}""",
+            entity = offhand, all = listOf(offhand)
+        )
+        assertFalse("26.3 裸 weapon 只指主手，不含副手", weaponFilter.ok)
+        val offhandFilter = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon.offhand"},item_filter:{items:"minecraft:diamond_sword"}}""",
+            entity = offhand, all = listOf(offhand)
+        )
+        assertTrue(offhandFilter.notes.joinToString(), offhandFilter.ok)
+        val empty = EditableGridEntity(uid = "e", id = "minecraft:player").toGridEntity()
+        val emptyFilter = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{}}""",
+            entity = empty, all = listOf(empty)
+        )
+        assertTrue("空 item_filter 能选中空槽位", emptyFilter.ok)
+        val nonEmptyFilter = eval(
+            """if slots entity @s {type:"filtered",slot_source:{type:"slot_range",slots:"weapon"},item_filter:{items:"minecraft:stone"}}""",
+            entity = empty, all = listOf(empty)
+        )
+        assertFalse(nonEmptyFilter.ok)
+        val stringInner = eval(
+            """if slots entity @s {type:"filtered",slot_source:"weapon",item_filter:{}}""",
+            entity = offhand, all = listOf(offhand)
+        )
+        assertTrue(stringInner.notes.joinToString(), stringInner.notes.any { it.contains("嵌套 slot_source") })
+    }
 }

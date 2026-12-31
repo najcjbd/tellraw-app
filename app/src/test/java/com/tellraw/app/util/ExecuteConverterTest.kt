@@ -936,6 +936,20 @@ class ExecuteConverterTest {
     }
 
     @Test
+    fun summonModifierKeepsOptionalNbtAsOneToken() {
+        val parts = ExecuteConverter.parseExecuteParts(
+            "execute as @a at @s summon minecraft:zombie {Tags:[\"t1\"],CustomName:\"Bob\"} if entity @s"
+        )
+        requireNotNull(parts)
+        val summon = parts.single { it.tokens.firstOrNull() == "summon" }
+        assertEquals(
+            listOf("summon", "minecraft:zombie", "{Tags:[\"t1\"],CustomName:\"Bob\"}"),
+            summon.tokens
+        )
+        assertEquals("if entity @s", parts.last().conditionText)
+    }
+
+    @Test
     fun sharedConditionsAreKeptForBedrock() {
         val block = conv("execute if block 0 0 0 minecraft:stone", Direction.JAVA_TO_BEDROCK).first
         requireNotNull(block)

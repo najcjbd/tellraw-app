@@ -572,7 +572,13 @@ object ExecuteConverter {
         fun arg(i: Int): String? = if (idx + 1 + i < tokens.size) tokens[idx + 1 + i] else null
 
         return when (tokens[idx]) {
-            "align", "anchored", "as", "at", "in", "on", "summon" ->
+            "summon" -> when {
+                rest < 1 || arg(0) in KEYWORDS -> null
+                arg(1)?.trimStart()?.startsWith("{") == true -> 3
+                else -> 2
+            }
+
+            "align", "anchored", "as", "at", "in", "on" ->
                 if (rest >= 1 && arg(0) !in KEYWORDS) 2 else null
 
             "rotated" -> when {

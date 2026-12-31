@@ -639,14 +639,19 @@ object GridCommandPlanParser {
                             EntityRegistry.Category.VEHICLE -> 0.5625
                             else -> 1.8
                         }
+                        val nbtToken = tokens.getOrNull(2)?.takeIf { it.trim().startsWith("{") }
+                        val parsed = parseSummonNbt(nbtToken, notes)
                         notes.add(
-                            "summon $id 已按临时实体模拟：使用当前坐标/维度、0 视角、空 tags/scores；" +
-                                "默认 NBT/装备/变体未建模"
+                            "summon $id 已按临时实体模拟：使用当前坐标/维度、0 视角；" +
+                                (if (nbtToken != null) "已解析 Tags/CustomName/装备等常用 NBT，其余 NBT 仅保留供 nbt= 查询" else "空 tags/scores、无装备")
                         )
                         contexts = contexts.map { ctx ->
                             val ghost = GridEntity(
                                 uid = "__summon_${ctx.entity.uid}_${summonCounter++}",
                                 id = id,
+                                name = parsed?.name,
+                                tags = parsed?.tags ?: emptySet(),
+                                items = parsed?.items ?: emptyMap(),
                                 x = ctx.origin.first,
                                 y = ctx.origin.second,
                                 z = ctx.origin.third,
@@ -654,7 +659,8 @@ object GridCommandPlanParser {
                                 rotationX = 0.0,
                                 rotationY = 0.0,
                                 hitboxWidth = width,
-                                hitboxHeight = height
+                                hitboxHeight = height,
+                                extraNbt = nbtToken ?: ""
                             )
                             transients?.add(ghost)
                             ctx.copy(entity = ghost, yaw = 0.0, pitch = 0.0)
@@ -665,6 +671,68 @@ object GridCommandPlanParser {
             }
         }
         return contexts
+    }
+
+    private data class SummonNbtParts(
+        val name: String? = null,
+        val tags: Set<String> = emptySet(),
+        val items: Map<String, GridItem> = emptyMap()
+    )
+
+    private fun parseSummonNbt(token: String?, notes: MutableList<String>): SummonNbtParts? {
+        if (token == null) return null
+        val map = SnbtLite.parseCompoundLenient(token) ?: run {
+            notes.add("summon 的 NBT 解析失败，仅保留原文供 nbt= 查询")
+            return null
+        }
+        fun parseTagList(v: SnbtLite.Value?): Set<String> =
+            (v as? SnbtLite.Value.ListV)?.items?.mapNotNull { (it as? SnbtLite.Value.Str)?.v }?.toSet()
+                ?: emptySet()
+        fun parseItemStack(v: SnbtLite.Value?): GridItem? {
+            val m = (v as? SnbtLite.Value.Compound)?.map ?: return null
+            val id = (m["id"] as? SnbtLite.Value.Str)?.v ?: return null
+            val count = ((m["count"] ?: m["Count"]) as? SnbtLite.Value.Num)?.v?.toInt() ?: 1
+            val damage = ((m["damage"] ?: m["Damage"]) as? SnbtLite.Value.Num)?.v?.toInt()
+            val comps = (m["components"] as? SnbtLite.Value.Compound)?.map
+                ?: (m["components"] as? SnbtLite.Value.Str)?.v
+                    ?.let { SnbtLite.parseCompoundLenient(it) }
+                ?: emptyMap()
+            return GridItem(
+                id = if (id.contains(':')) id else "minecraft:$id",
+                count = count,
+                damage = damage,
+                components = comps
+            )
+        }
+        val items = linkedMapOf<String, GridItem>()
+        fun putItem(key: String, v: SnbtLite.Value?) {
+            parseItemStack(v)?.let { items[key] = it } ?: return
+        }
+        (map["HandItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
+            if (list.isNotEmpty()) putItem("weapon.mainhand", list.getOrNull(0))
+            if (list.size > 1) putItem("weapon.offhand", list.getOrNull(1))
+        }
+        (map["ArmorItems"] as? SnbtLite.Value.ListV)?.items?.let { list ->
+            // Java ArmorItems 顺序：feet, legs, chest, head
+            if (list.isNotEmpty()) putItem("armor.feet", list.getOrNull(0))
+            if (list.size > 1) putItem("armor.legs", list.getOrNull(1))
+            if (list.size > 2) putItem("armor.chest", list.getOrNull(2))
+            if (list.size > 3) putItem("armor.head", list.getOrNull(3))
+        }
+        (map["equipment"] as? SnbtLite.Value.Compound)?.map?.let { eq ->
+            val keyMap = mapOf(
+                "mainhand" to "weapon.mainhand", "offhand" to "weapon.offhand",
+                "head" to "armor.head", "chest" to "armor.chest",
+                "legs" to "armor.legs", "feet" to "armor.feet", "body" to "armor.body"
+            )
+            eq.forEach { (k, v) -> keyMap[k]?.let { putItem(it, v) } }
+        }
+        val name = (map["CustomName"] as? SnbtLite.Value.Str)?.v?.let { SnbtLite.plainText(it) }
+        return SummonNbtParts(
+            name = name,
+            tags = parseTagList(map["Tags"]),
+            items = items
+        )
     }
 
     private fun eyeHeight(e: GridEntity): Double =
