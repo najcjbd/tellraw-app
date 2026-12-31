@@ -676,16 +676,46 @@ class ExecuteConverterAuditTest {
 
 
     @Test
-    fun modifierHasitemAbsenceAndAirAreRemovedWithWarning() {
+    fun modifierHasitemAbsenceAndAirBecomeJavaConditions() {
         val (zero, zNotes) = conv("execute as @a[hasitem={item=diamond,quantity=0}] run say hi")
         val zText = zero.orEmpty()
         assertFalse(zText, zText.contains("count:0"))
-        assertFalse(zText, zText.contains("nbt="))
-        assertTrue(zNotes.any { it.contains("quantity=0") && it.contains("移除") })
+        assertFalse(zText, zText.contains("hasitem="))
+        assertTrue(zText, zText.contains("unless data entity @s"))
+        assertTrue(zNotes.toString(), zNotes.any { it.contains("没有该物品") })
 
         val (air, aNotes) = conv("execute as @a[hasitem={item=air,location=slot.weapon.mainhand}] run say hi")
         val aText = air.orEmpty()
         assertFalse(aText, aText.contains("minecraft:air"))
-        assertTrue(aNotes.any { it.contains("item=air") && it.contains("移除") })
+        assertFalse(aText, aText.contains("hasitem="))
+        assertTrue(aText, aText.contains("unless items entity @s weapon.mainhand"))
+        assertTrue(aNotes.toString(), aNotes.any { it.contains("空气") || it.contains("空槽") })
+    }
+
+    @Test
+    fun modifierHasitemArrayConvertsAllItems() {
+        val (out, notes) = conv("execute as @a[hasitem=[{item=diamond},{item=stick}]] run say hi")
+        val text = out.orEmpty()
+        assertFalse(text, text.contains("hasitem="))
+        assertTrue(text, text.contains("nbt={Inventory:[{id:\"minecraft:diamond\"}]}"))
+        assertTrue(text, text.contains("nbt={Inventory:[{id:\"minecraft:stick\"}]}"))
+        assertTrue(notes.toString(), notes.none { it.contains("无法映射到 Java nbt") })
+    }
+
+    @Test
+    fun modifierHasitemUnmappableIsRemovedInsteadOfKeptInvalid() {
+        val (out, notes) = conv("execute as @a[hasitem={item=diamond,location=slot.chest}] run say hi")
+        val text = out.orEmpty()
+        assertFalse(text, text.contains("hasitem="))
+        assertTrue(notes.toString(), notes.any { it.contains("无法映射到 Java nbt") })
+    }
+
+    @Test
+    fun modifierHasitemQuantityRangeIsRemovedWithWarning() {
+        val (out, notes) = conv("execute as @a[hasitem={item=diamond,quantity=5..}] run say hi")
+        val text = out.orEmpty()
+        assertFalse(text, text.contains("hasitem="))
+        assertFalse(text, text.contains("nbt="))
+        assertTrue(notes.toString(), notes.any { it.contains("quantity=5..") && it.contains("移除") })
     }
 }

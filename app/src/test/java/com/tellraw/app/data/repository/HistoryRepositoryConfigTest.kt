@@ -2,6 +2,7 @@ package com.tellraw.app.data.repository
 
 import com.tellraw.app.TestApplication
 import kotlinx.coroutines.runBlocking
+import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
@@ -65,5 +66,17 @@ class HistoryRepositoryConfigTest {
         assertTrue(after.contains("\"history_storage_uri\": \"content://x\""))
         assertTrue(after.contains("\"history_storage_filename\": \"h.txt\""))
         assertFalse("空文件下不该凭空多出别的键", after.contains("nbt_syntax"))
+    }
+
+    @Test
+    fun testSaveConfigEscapesSpecialCharactersAndReplacesEscapedOldValue() = runBlocking {
+        configFile.writeText("{\n  \"history_storage_uri\": \"old\\\"value\",\n  \"nbt_syntax\": \"legacy\"\n}")
+        val repo = HistoryRepository(context)
+        val uri = "/storage/emulated/0/a\"b\\c"
+        repo.setStorageUri(uri)
+        val after = configFile.readText()
+        assertEquals(1, Regex("\"history_storage_uri\"").findAll(after).count())
+        assertEquals(uri, extractConfigValue(after, "history_storage_uri"))
+        assertTrue(after, after.contains("\"nbt_syntax\": \"legacy\""))
     }
 }

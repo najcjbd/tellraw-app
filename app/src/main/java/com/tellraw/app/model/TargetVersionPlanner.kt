@@ -61,6 +61,73 @@ object TargetVersionPlanner {
         return null
     }
 
+    /**
+     * 扫描真正会进入输出的选择器 / execute 前缀，判断用到了哪些版本特性；
+     * 引号/NBT 字符串里的同名文本不算，也不把另一版本输出的参数算进来。
+     */
+    fun featuresUsedBy(selector: String?, executePrefix: String?): Set<FeatureGate.Feature> {
+        val used = linkedSetOf<FeatureGate.Feature>()
+        val sel = selector?.trim().orEmpty()
+        if (sel.isNotEmpty()) {
+            val base = sel.substringBefore('[').substringBefore(' ').trim()
+            if (base == "@n") used.add(FeatureGate.Feature.AT_N)
+            val open = sel.indexOf('[')
+            if (open >= 0 && sel.endsWith("]")) {
+                val body = sel.substring(open + 1, sel.length - 1)
+                for (part in splitTopLevelParams(body)) {
+                    val key = part.substringBefore('=').trim()
+                    when (key) {
+                        "family" -> used.add(FeatureGate.Feature.FAMILY_PARAM)
+                        "hasitem" -> used.add(FeatureGate.Feature.HASITEM_PARAM)
+                        "has_property" -> used.add(FeatureGate.Feature.HAS_PROPERTY_PARAM)
+                        "haspermission" -> used.add(FeatureGate.Feature.HASPERMISSION_PARAM)
+                    }
+                }
+            }
+        }
+        if (!executePrefix.isNullOrBlank()) {
+            val tokens = topLevelTokens(executePrefix)
+            for (i in 0 until tokens.size - 1) {
+                if (!tokens[i].equals("if", true) && !tokens[i].equals("unless", true)) continue
+                when (tokens[i + 1].lowercase()) {
+                    "items" -> used.add(FeatureGate.Feature.EXECUTE_ITEMS)
+                    "stopwatch" -> used.add(FeatureGate.Feature.EXECUTE_STOPWATCH)
+                    "slots" -> used.add(FeatureGate.Feature.EXECUTE_SLOTS)
+                    "function" -> used.add(FeatureGate.Feature.EXECUTE_IF_FUNCTION)
+                }
+            }
+        }
+        return used
+    }
+
+    private fun splitTopLevelParams(text: String): List<String> {
+        val out = mutableListOf<String>()
+        var start = 0
+        var brace = 0
+        var bracket = 0
+        var quote: Char? = null
+        var i = 0
+        while (i < text.length) {
+            val c = text[i]
+            if (quote != null) {
+                if (c == '\\') i++ else if (c == quote) quote = null
+            } else when (c) {
+                '"', '\'' -> quote = c
+                '{' -> brace++
+                '}' -> brace--
+                '[' -> bracket++
+                ']' -> bracket--
+                ',' -> if (brace == 0 && bracket == 0) {
+                    out.add(text.substring(start, i).trim())
+                    start = i + 1
+                }
+            }
+            i++
+        }
+        out.add(text.substring(start).trim())
+        return out.filter { it.isNotEmpty() }
+    }
+
     private fun topLevelTokens(text: String): List<String> {
         val out = mutableListOf<String>()
         val cur = StringBuilder()

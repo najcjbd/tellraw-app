@@ -1699,24 +1699,21 @@ class TellrawViewModel @Inject constructor(
                 } else if (removedHit == null) {
                     versionChoiceAsked = false
                 }
-                val used = mutableSetOf<com.tellraw.app.model.FeatureGate.Feature>()
-                // 只扫描选择器 / execute 前缀；不要扫描 tellraw 的消息 JSON（正文里的 "items" 等词会误报）
-                val metaText = buildString {
-                    append(selector).append(' ')
-                    append(javaSelector).append(' ')
-                    append(bedrockFilteredSelector).append(' ')
-                    append(_executePrefixInput.value).append(' ')
-                    if (javaInnerTokens != null) append(javaInnerTokens.joinToString(" "))
+                // 只对目标版本实际使用的那一版输出做特性扫描；引号/NBT 字符串里的文字不算
+                val targetIsBedrock = target?.edition == com.tellraw.app.model.VersionSpec.Edition.BEDROCK
+                val featureSelector = if (targetIsBedrock) bedrockFilteredSelector else finalJavaTarget
+                val featurePrefix = if (targetIsBedrock) {
+                    bedrockUserPrefix
+                } else {
+                    listOfNotNull(
+                        javaUserPrefix,
+                        javaInnerTokens?.joinToString(" "),
+                        contentAs?.extraTokens?.joinToString(" ")
+                    ).joinToString(" ").takeIf { it.isNotBlank() }
                 }
-                fun mark(cond: Boolean, f: com.tellraw.app.model.FeatureGate.Feature) { if (cond) used.add(f) }
-                mark("items entity" in metaText || " items " in metaText, com.tellraw.app.model.FeatureGate.Feature.EXECUTE_ITEMS)
-                mark("stopwatch" in metaText, com.tellraw.app.model.FeatureGate.Feature.EXECUTE_STOPWATCH)
-                mark(Regex("\\bslots\\b").containsMatchIn(metaText), com.tellraw.app.model.FeatureGate.Feature.EXECUTE_SLOTS)
-                mark("family=" in metaText, com.tellraw.app.model.FeatureGate.Feature.FAMILY_PARAM)
-                mark("@n" in metaText, com.tellraw.app.model.FeatureGate.Feature.AT_N)
-                mark("hasitem=" in metaText, com.tellraw.app.model.FeatureGate.Feature.HASITEM_PARAM)
-                mark("has_property=" in metaText, com.tellraw.app.model.FeatureGate.Feature.HAS_PROPERTY_PARAM)
-                mark("haspermission=" in metaText, com.tellraw.app.model.FeatureGate.Feature.HASPERMISSION_PARAM)
+                val used = com.tellraw.app.model.TargetVersionPlanner.featuresUsedBy(
+                    featureSelector, featurePrefix
+                )
                 val plan = com.tellraw.app.model.TargetVersionPlanner.plan(target, used)
                 allReminders.addAll(plan.notes)
                 var finalJava: String

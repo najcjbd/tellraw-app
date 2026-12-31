@@ -551,7 +551,7 @@ fun MainScreen(
     // 文件选择器对话框
     if (showDirectoryPickerDialog.value) {
         DirectoryPickerDialog(
-            initialPath = historyStorageUri ?: "/storage/emulated/0",
+            initialPath = historyStorageUri,
             onDismiss = { showDirectoryPickerDialog.value = false },
             onDirectorySelected = { path ->
                 viewModel.setHistoryStorageUri(path)

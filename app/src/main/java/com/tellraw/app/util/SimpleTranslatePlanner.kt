@@ -271,7 +271,7 @@ object SimpleTranslatePlanner {
                 )
             } else {
                 // 与当前行互斥的较早行不需要排除，也不应因此触发“无法精确排除”提醒
-                val relevantEarlier = earlierJava.filter { !provablyDisjoint(it, row.params) }
+                val relevantEarlier = earlierJava.filter { !provablyDisjoint(it, row.params, forBedrock = false) }
                 java.add(
                     javaAsCommand(
                         baseJavaSelector, row.params, relevantEarlier, row.javaJson, javaPrefix,
@@ -585,7 +585,7 @@ object SimpleTranslatePlanner {
                     )
                 )
             } else {
-                val relevantEarlier = earlier.filter { !provablyDisjoint(it, row.params) }
+                val relevantEarlier = earlier.filter { !provablyDisjoint(it, row.params, forBedrock = true) }
                 out.add(
                     bedrockAsCommand(
                         baseSelector, row.params, relevantEarlier, row.bedrockItems, prefix,
@@ -664,6 +664,25 @@ object SimpleTranslatePlanner {
         target: VersionSpec?,
         warnings: MutableList<String>
     ): List<String> {
+        if (!FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_MODERN, target)) {
+            // 旧基岩没有 execute as @a：conditional rawtext 里的 @s[...] 只会检查命令执行者，
+            // 不会按每个收信人判断。改为逐行普通 tellraw，把行条件并回收信人选择器。
+            val hasFallbackRow = prepared.any { it.fallback }
+            val out = mutableListOf<String>()
+            prepared.forEach { row ->
+                val merged = if (row.fallback) baseSelector else appendSelectorParams(baseSelector, row.params)
+                val selector = filterBedrock(merged, context, nbtSyntax, target, warnings)
+                out.add("tellraw $selector ${rawtextJson(row.bedrockItems)}")
+            }
+            if (!hasFallbackRow && includeDefaultFallback) {
+                val selector = filterBedrock(baseSelector, context, nbtSyntax, target, warnings)
+                out.add("tellraw $selector ${rawtextJson(defaultItems)}")
+            }
+            if (out.size > 1) {
+                warnings.add("目标版本不支持 execute：基岩 conditional rawtext 的 @s 条件无法按收信人判断，已改为逐行普通 tellraw（可能重复显示）")
+            }
+            return out
+        }
         val rows = JsonArray()
         val earlierInverted = mutableListOf<Pair<String, String>>()
         val earlierRows = mutableListOf<Pair<String, List<Pair<String, String>>>>()
@@ -725,7 +744,7 @@ object SimpleTranslatePlanner {
             val exclusions = usableEarlier(paramKeys(row.params))
             val usedParts = exclusions.toSet()
             val uncovered = earlierRows.any { (earlierParams, parts) ->
-                parts.none { it.second in usedParts } && !provablyDisjoint(earlierParams, row.params)
+                parts.none { it.second in usedParts } && !provablyDisjoint(earlierParams, row.params, forBedrock = true)
             }
             if (uncovered) warnOverlap()
             addConditional(
@@ -1002,7 +1021,7 @@ object SimpleTranslatePlanner {
      * 仅对能确定互斥的条件返回 true（例如同一分数的不同值/不相交区间、不同 team/type/name、tag=x 与 tag=!x）。
      * 不确定时一律返回 false，保证不会漏掉真正可能重叠的提醒。
      */
-    private fun provablyDisjoint(a: String, b: String): Boolean {
+    private fun provablyDisjoint(a: String, b: String, forBedrock: Boolean): Boolean {
         if (a.isBlank() || b.isBlank()) return false
         val pa = parseParamsByKey(a)
         val pb = parseParamsByKey(b)
@@ -1010,13 +1029,13 @@ object SimpleTranslatePlanner {
         for ((key, valuesA) in pa) {
             val valuesB = pb[key] ?: continue
             for (va in valuesA) for (vb in valuesB) {
-                if (selectorValuesDisjoint(key, va, vb)) return true
+                if (selectorValuesDisjoint(key, va, vb, forBedrock)) return true
             }
         }
         return false
     }
 
-    private fun selectorValuesDisjoint(key: String, a: String, b: String): Boolean = when (key) {
+    private fun selectorValuesDisjoint(key: String, a: String, b: String, forBedrock: Boolean): Boolean = when (key) {
         "scores" -> scoresConditionDisjoint(a, b)
         "tag" -> {
             val na = normalizeNegatedSelectorValue(a)
@@ -1024,23 +1043,24 @@ object SimpleTranslatePlanner {
             if (na == null || nb == null) false
             else na.first != nb.first && na.second == nb.second
         }
-        "team", "name", "type" -> {
-            val na = normalizeNegatedSelectorValue(a)
-            val nb = normalizeNegatedSelectorValue(b)
-            if (na == null || nb == null) {
-                false
-            } else {
-                val va = normalizeTypeValue(key, na.second)
-                val vb = normalizeTypeValue(key, nb.second)
-                when {
-                    va == null || vb == null -> false
-                    na.first != nb.first -> va == vb
-                    !na.first && !nb.first -> va != vb
-                    else -> false
-                }
-            }
-        }
+        // 基岩没有 team 选择器参数（会被过滤掉）；两行都会退化成同一选择器，不能当互斥
+        "team" -> if (forBedrock) false else selectorSingleValueDisjoint(key, a, b)
+        "name", "type" -> selectorSingleValueDisjoint(key, a, b)
         else -> false
+    }
+
+    private fun selectorSingleValueDisjoint(key: String, a: String, b: String): Boolean {
+        val na = normalizeNegatedSelectorValue(a)
+        val nb = normalizeNegatedSelectorValue(b)
+        if (na == null || nb == null) return false
+        val va = normalizeTypeValue(key, na.second)
+        val vb = normalizeTypeValue(key, nb.second)
+        return when {
+            va == null || vb == null -> false
+            na.first != nb.first -> va == vb
+            !na.first && !nb.first -> va != vb
+            else -> false
+        }
     }
 
     private fun normalizeTypeValue(key: String, value: String): String? {
@@ -1233,7 +1253,8 @@ object SimpleTranslatePlanner {
         val key = part.substring(0, eq).trim()
         val value = part.substring(eq + 1).trim()
         return when (key) {
-            "tag", "team" -> if (value.startsWith("!")) "$key=${value.drop(1)}" else "$key=!$value"
+            // team 仅 Java 选择器支持；基岩没有 team 参数，不能作为基岩排除条件
+            "tag" -> if (value.startsWith("!")) "$key=${value.drop(1)}" else "$key=!$value"
             // scores 取反的语义是"存在且不等于"，不是补集：没有该分数的人也会漏掉。
             // 单条条件 rawtext 无法表达"分数不存在", 因此不生成排除，交给重叠提醒。
             else -> null

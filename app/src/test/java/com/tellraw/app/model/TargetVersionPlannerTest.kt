@@ -87,4 +87,38 @@ class TargetVersionPlannerTest {
             )
         )
     }
+
+    @Test fun featuresUsedByIgnoresQuotedTextAndCrossEditionParams() {
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("@a[family=undead]", null)
+                .contains(Feature.FAMILY_PARAM)
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("@n", null).contains(Feature.AT_N)
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("""@a[tag="@n"]""", null).none { it == Feature.AT_N }
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("""@a[nbt={display:{Name:'"hasitem={item=diamond}"'}}]""", null)
+                .none { it == Feature.HASITEM_PARAM }
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy(
+                "@a", """execute if entity @s[nbt={display:{Name:'"if items"'}}]"""
+            ).none { it == Feature.EXECUTE_ITEMS }
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("@a", "execute if items entity @s armor.head *")
+                .contains(Feature.EXECUTE_ITEMS)
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("@a", "execute if slots block ~ ~ ~")
+                .contains(Feature.EXECUTE_SLOTS)
+        )
+        assertTrue(
+            TargetVersionPlanner.featuresUsedBy("@a", "execute if stopwatch sw 1..5")
+                .contains(Feature.EXECUTE_STOPWATCH)
+        )
+    }
 }
