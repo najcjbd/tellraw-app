@@ -3427,7 +3427,7 @@ class SelectorConverterTest {
         val conversion = SelectorConverter.convertBedrockToJava(bedrockSelector, context)
         assertTrue("应包含x y z", conversion.javaSelector.contains("x="))
         assertTrue("应包含dx dy dz", conversion.javaSelector.contains("dx="))
-        assertTrue("应包含type", conversion.javaSelector.contains("type="))
+        assertFalse("Java 1.13+ 的 @a 不应保留 type=player", conversion.javaSelector.contains("type="))
         assertTrue("应包含name", conversion.javaSelector.contains("name="))
         assertTrue("应包含tag", conversion.javaSelector.contains("tag="))
         assertTrue("应包含scores", conversion.javaSelector.contains("scores="))
@@ -3522,10 +3522,11 @@ class SelectorConverterTest {
 
     @Test
     fun testAllCases_2() {
-        // 单个参数
+        // Java 1.13+ @a 不允许 type=player（实测服务器报 Option 'type' isn't applicable here）
         val selector = "@a[type=player]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        assertTrue("应包含type=player", conversion.javaSelector.contains("type=player"))
+        assertEquals("@a", conversion.javaSelector)
+        assertTrue(conversion.javaReminders.any { it.contains("type=player") })
     }
 
     @Test
@@ -3533,8 +3534,7 @@ class SelectorConverterTest {
         // 两个参数
         val selector = "@a[type=player,tag=vip]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        assertTrue("应包含type=player", conversion.javaSelector.contains("type=player"))
-        assertTrue("应包含tag=vip", conversion.javaSelector.contains("tag=vip"))
+        assertEquals("@a[tag=vip]", conversion.javaSelector)
     }
 
     @Test
@@ -3542,9 +3542,7 @@ class SelectorConverterTest {
         // 三个参数
         val selector = "@a[type=player,tag=vip,team=red]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        assertTrue("应包含type=player", conversion.javaSelector.contains("type=player"))
-        assertTrue("应包含tag=vip", conversion.javaSelector.contains("tag=vip"))
-        assertTrue("应包含team=red", conversion.javaSelector.contains("team=red"))
+        assertEquals("@a[tag=vip,team=red]", conversion.javaSelector)
     }
 
     @Test
@@ -3654,8 +3652,8 @@ class SelectorConverterTest {
         // 参数之间没有逗号
         val selector = "@a[type=player tag=vip]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        // 这种格式应该被处理
-        assertTrue("应该保留选择器", conversion.javaSelector.startsWith("@a["))
+        // 缺逗号导致 type 值非法，与只选玩家的 @a 求交为空，改写成合法空选择器
+        assertEquals("@e[type=player,name=]", conversion.javaSelector)
     }
 
     @Test
@@ -3663,7 +3661,7 @@ class SelectorConverterTest {
         // 多余的逗号
         val selector = "@a[type=player,,tag=vip]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        assertTrue("应包含type=player", conversion.javaSelector.contains("type=player"))
+        assertFalse("Java 1.13+ 的 @a 不应保留 type=player", conversion.javaSelector.contains("type=player"))
         assertTrue("应包含tag=vip", conversion.javaSelector.contains("tag=vip"))
     }
 
@@ -3672,7 +3670,7 @@ class SelectorConverterTest {
         // 空格处理
         val selector = "@a[ type = player , tag = vip ]"
         val conversion = SelectorConverter.convertBedrockToJava(selector, context)
-        assertTrue("应包含type=player", conversion.javaSelector.contains("type=player"))
+        assertFalse("Java 1.13+ 的 @a 不应保留 type=player", conversion.javaSelector.contains("type=player"))
         assertTrue("应包含tag=vip", conversion.javaSelector.contains("tag=vip"))
     }
 
@@ -4009,5 +4007,162 @@ class SelectorConverterTest {
         )
         assertTrue(javaOut, javaOut.contains("limit=5"))
         assertFalse("c=5 在真实 @r 下不应补 sort=nearest：$javaOut", javaOut.contains("sort=nearest"))
+    }
+
+    // ---------------- 旧版 Java（<1.13）选择器语法 ----------------
+
+    @Test
+    fun testLegacyJavaSelectorConversionsFor1122() {
+        val old = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 12, 2)
+        )
+        fun f(s: String) = SelectorConverter.filterSelectorParameters(
+            s, SelectorType.JAVA, context, target = old
+        )
+        // 已有旧参数不能被转成 distance/x_rotation/level/gamemode/limit
+        assertEquals("@a[r=5]", f("@a[r=5]").first)
+        assertEquals("@a[team=red]", f("@a[team=red]").first)
+        // 兼容现代参数 -> 旧参数
+        assertEquals("@a[r=5]", f("@a[distance=..5]").first)
+        assertEquals("@a[rm=2,r=5]", f("@a[distance=2..5]").first)
+        assertEquals("@a[rxm=-30,rx=30]", f("@a[x_rotation=-30..30]").first)
+        assertEquals("@a[lm=5,l=10]", f("@a[level=5..10]").first)
+        assertEquals("@a[m=1]", f("@a[gamemode=creative]").first)
+        assertEquals("@a[c=5]", f("@a[limit=5,sort=nearest]").first)
+        // 1.13+ 且旧版无等价写法 -> 移除并提醒
+        val scores = f("@a[scores={x=1}]")
+        assertEquals("@a", scores.first)
+        assertTrue(scores.third.any { it.contains("scores") })
+        val nbt = f("@a[nbt={Health:20.0f}]")
+        assertEquals("@a", nbt.first)
+        assertTrue(nbt.third.any { it.contains("nbt") })
+        // @n 旧版近似为 @e[c=1]
+        val atN = f("@n")
+        assertEquals("@e[c=1]", atN.first)
+        assertTrue(atN.third.any { it.contains("@n") })
+        // 旁观模式 m=3 在 1.8.9 实测可用（1.8 引入旁观模式）
+        val v189 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 8, 9)
+        )
+        val spectator = SelectorConverter.filterSelectorParameters(
+            "@a[gamemode=spectator]", SelectorType.JAVA, context, target = v189
+        )
+        assertEquals("@a[m=3]", spectator.first)
+        // 1.8.9/1.9.4 type= 必须带 minecraft: 命名空间（真服实测）
+        val v194 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 9, 4)
+        )
+        assertEquals(
+            "@e[type=minecraft:zombie]",
+            SelectorConverter.filterSelectorParameters(
+                "@e[type=zombie]", SelectorType.JAVA, context, target = v189
+            ).first
+        )
+        assertEquals(
+            "@a[type=minecraft:player]",
+            SelectorConverter.filterSelectorParameters(
+                "@a[type=player]", SelectorType.JAVA, context, target = v189
+            ).first
+        )
+        assertEquals(
+            "@e[type=minecraft:zombie]",
+            SelectorConverter.filterSelectorParameters(
+                "@e[type=zombie]", SelectorType.JAVA, context, target = v194
+            ).first
+        )
+        // 1.11+ 可以省略
+        assertEquals(
+            "@e[type=zombie]",
+            SelectorConverter.filterSelectorParameters(
+                "@e[type=zombie]", SelectorType.JAVA, context, target = old
+            ).first
+        )
+    }
+
+    @Test
+    fun testEntityIdsRespectJavaVersionRenames() {
+        fun sel(selector: String, target: com.tellraw.app.model.VersionSpec) =
+            SelectorConverter.filterSelectorParameters(selector, SelectorType.JAVA, context, target = target).first
+        val v112 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 12, 2)
+        )
+        val v113 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 13, 2)
+        )
+        val v115 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 15, 2)
+        )
+        val v120 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        // 1.13 扁平化边界（1.12.2 / 1.13.2 真服实测）
+        assertEquals("@e[type=minecraft:evocation_illager]", sel("@e[type=evoker]", v112))
+        assertEquals("@e[type=minecraft:evoker]", sel("@e[type=evocation_illager]", v113))
+        assertEquals("@e[type=minecraft:snowman]", sel("@e[type=snow_golem]", v112))
+        assertEquals("@e[type=minecraft:snow_golem]", sel("@e[type=snowman]", v120))
+        assertEquals("@e[type=minecraft:commandblock_minecart]", sel("@e[type=command_block_minecart]", v112))
+        // 僵尸猪人 1.16 才改名
+        assertEquals("@e[type=minecraft:zombie_pigman]", sel("@e[type=zombified_piglin]", v113))
+        assertEquals("@e[type=minecraft:zombie_pigman]", sel("@e[type=zombified_piglin]", v115))
+        assertEquals("@e[type=minecraft:zombified_piglin]", sel("@e[type=zombie_pigman]", v120))
+        assertEquals("@e[type=minecraft:zombie_pigman]", sel("@e[type=zombie_pigman]", v113))
+    }
+
+    @Test
+    fun testLegacyNonPlayerHasitemUsesHandItemsAndArmorItems() {
+        val old = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val hand = SelectorConverter.filterSelectorParameters(
+            "@e[type=zombie,hasitem={item=diamond_sword,location=slot.weapon.mainhand}]",
+            SelectorType.JAVA, context,
+            nbtSyntax = VersionDiff.NbtSyntax.LEGACY, target = old
+        )
+        assertTrue(hand.first, hand.first.contains("HandItems"))
+        assertFalse(hand.first, hand.first.contains("equipment"))
+        assertTrue(hand.third.any { it.contains("HandItems") })
+
+        val armor = SelectorConverter.filterSelectorParameters(
+            "@e[type=zombie,hasitem={item=diamond_helmet,location=slot.armor.head}]",
+            SelectorType.JAVA, context,
+            nbtSyntax = VersionDiff.NbtSyntax.LEGACY, target = old
+        )
+        assertTrue(armor.first, armor.first.contains("ArmorItems"))
+        assertFalse(armor.first, armor.first.contains("Slot:103b"))
+    }
+
+    @Test
+    fun testPlayerOnlySelectorTypeRuleByJavaVersion() {
+        // 1.12.2 支持 @a[type=player]，保持原样
+        val old = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 12, 2)
+        )
+        val oldSel = SelectorConverter.filterSelectorParameters(
+            "@a[type=player]", SelectorType.JAVA, context, target = old
+        )
+        assertEquals("@a[type=player]", oldSel.first)
+
+        // 1.20.4 @a[type=player] 不合法 -> 去掉冗余 type
+        val modern = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val modernSel = SelectorConverter.filterSelectorParameters(
+            "@a[type=player,tag=vip]", SelectorType.JAVA, context, target = modern
+        )
+        assertEquals("@a[tag=vip]", modernSel.first)
+        assertTrue(modernSel.third.any { it.contains("type=player") })
+
+        // 与“只选玩家”求交为空 -> @e[type=player,name=]
+        val impossible = SelectorConverter.filterSelectorParameters(
+            "@p[type=zombie]", SelectorType.JAVA, context, target = modern
+        )
+        assertEquals("@e[type=player,name=]", impossible.first)
+        assertTrue(impossible.third.any { it.contains("结果为空") })
+
+        // type=!zombie 对玩家恒成立 -> 去掉冗余条件
+        val redundant = SelectorConverter.filterSelectorParameters(
+            "@a[type=!zombie]", SelectorType.JAVA, context, target = modern
+        )
+        assertEquals("@a", redundant.first)
     }
 }

@@ -1068,11 +1068,12 @@ class TellrawViewModel @Inject constructor(
             _rawConvertWarnings.value = emptyList()
             return
         }
-        val nbtSyntax = com.tellraw.app.util.VersionDiff.syntaxForTarget(targetVersionSpec())
+        val targetForRaw = targetVersionSpec()
+        val nbtSyntax = com.tellraw.app.util.VersionDiff.syntaxForTarget(targetForRaw)
             ?: (syntaxOverride ?: com.tellraw.app.util.VersionDiff.NbtSyntax.from(_nbtSyntax.value))
         val r = try {
             com.tellraw.app.util.CommandInputParser.parse(
-                input, applicationContext, nbtSyntax, targetVersionSpec(),
+                input, applicationContext, nbtSyntax, targetForRaw,
                 mNHandling = if (_useJavaFontStyle.value) "font" else "color",
                 mnCFEnabled = _mnCFEnabled.value,
                 separatorAsTextComponent = _separatorAsTextComponent.value,
@@ -1094,7 +1095,9 @@ class TellrawViewModel @Inject constructor(
         fun convertPrefix(direction: ExecuteConverter.Direction): String? {
             if (prefix == null) return null
             val reminders = mutableListOf<String>()
-            val converted = ExecuteConverter.convertExecutePrefix(prefix, direction, reminders, nbtSyntax)
+            val converted = ExecuteConverter.convertExecutePrefix(
+                prefix, direction, reminders, nbtSyntax, targetForRaw
+            )
             prefixWarnings.addAll(reminders)
             if (converted == null) {
                 prefixWarnings.add("execute 前缀无法安全转换到目标版本，已保留原文：$prefix")
@@ -1114,7 +1117,6 @@ class TellrawViewModel @Inject constructor(
             CommandInputParser.SourceEdition.JAVA -> convertPrefix(ExecuteConverter.Direction.JAVA_TO_BEDROCK)
             else -> prefix
         }
-        val targetForRaw = targetVersionSpec()
         val gatedJavaPrefix = javaPrefix?.let {
             gateExecuteForTargetVersion(it, ExecuteConverter.Direction.BEDROCK_TO_JAVA, targetForRaw, prefixWarnings)
         }
@@ -1138,7 +1140,7 @@ class TellrawViewModel @Inject constructor(
                 filterJavaSelector = { selectorText ->
                     SelectorConverter.filterSelectorParameters(
                         selectorText, SelectorType.JAVA, applicationContext,
-                        nbtSyntax, null
+                        nbtSyntax, targetForRaw
                     ).first
                 }
             )
@@ -1513,12 +1515,19 @@ class TellrawViewModel @Inject constructor(
                 // Simpler translate 需要自己控制每个收信人的 as，不能把目标选择器改写到消息里。
                 var contentAs: com.tellraw.app.util.ContentAsRewriter.Result? = null
                 if (!_asSensitive.value && javaNegation == null && simpleTable == null) {
-                    val r = com.tellraw.app.util.ContentAsRewriter.rewrite(
-                        javaTarget, messageToUse, _executePrefixInput.value, nbtSyntax,
-                        applicationContext, target
-                    )
-                    allReminders.addAll(r.notes)
-                    if (r.applied) contentAs = r
+                    if (!com.tellraw.app.model.FeatureGate.isAvailable(
+                            com.tellraw.app.model.FeatureGate.Feature.EXECUTE_MODERN, target
+                        )
+                    ) {
+                        allReminders.add("目标版本不支持 execute；未把内容选择器的否定条件改写为 as/at")
+                    } else {
+                        val r = com.tellraw.app.util.ContentAsRewriter.rewrite(
+                            javaTarget, messageToUse, _executePrefixInput.value, nbtSyntax,
+                            applicationContext, target
+                        )
+                        allReminders.addAll(r.notes)
+                        if (r.applied) contentAs = r
+                    }
                 }
                 if (javaNegation != null && _asSensitive.value &&
                     Regex("\\bas\\b").containsMatchIn(_executePrefixInput.value)
@@ -1815,7 +1824,8 @@ class TellrawViewModel @Inject constructor(
             prefix, direction, warnings,
             com.tellraw.app.util.VersionDiff.syntaxForTarget(target)
                 ?: syntaxOverride
-                ?: effectiveNbtSyntax(_executePrefixInput.value)
+                ?: effectiveNbtSyntax(_executePrefixInput.value),
+            target
         )
         if (converted == null) {
             warnings.add(applicationContext.getString(R.string.execute_prefix_invalid_ignored, versionName))

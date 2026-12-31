@@ -23,7 +23,7 @@ object FeatureGate {
         NBT_PREDICATE,         // Java 1.13
         PREDICATE_PARAM,       // Java 1.15
         ADVANCEMENTS_PARAM,    // Java 1.13
-        TEAM_PARAM,            // Java 1.13
+        TEAM_PARAM,            // Java 1.8（1.8.9/1.11.2/1.12.2 实测支持）
         FAMILY_PARAM,          // Bedrock 1.16.100
         HASITEM_PARAM,         // Bedrock 1.18.20
         HASPERMISSION_PARAM,   // Bedrock 1.19.80
@@ -31,6 +31,7 @@ object FeatureGate {
         AT_N,                  // Java 1.21 / Bedrock 1.21.100
         KEYBIND_TEXT,          // Java 1.12
         NBT_TEXT,              // Java 1.14
+        HEX_COLOR,             // Java 1.16
     }
 
     private fun spec(edition: VersionSpec.Edition, vararg parts: Int) = VersionSpec(edition, parts.toList())
@@ -51,7 +52,7 @@ object FeatureGate {
         Feature.NBT_PREDICATE to Min(spec(J, 1, 13), null),
         Feature.PREDICATE_PARAM to Min(spec(J, 1, 15), null),
         Feature.ADVANCEMENTS_PARAM to Min(spec(J, 1, 13), null),
-        Feature.TEAM_PARAM to Min(spec(J, 1, 13), null),
+        Feature.TEAM_PARAM to Min(spec(J, 1, 8), null),
         Feature.FAMILY_PARAM to Min(null, spec(B, 1, 16, 100)),
         Feature.HASITEM_PARAM to Min(null, spec(B, 1, 18, 20)),
         Feature.HASPERMISSION_PARAM to Min(null, spec(B, 1, 19, 80)),
@@ -59,6 +60,7 @@ object FeatureGate {
         Feature.AT_N to Min(spec(J, 1, 21), spec(B, 1, 21, 100)),
         Feature.KEYBIND_TEXT to Min(spec(J, 1, 12), null),
         Feature.NBT_TEXT to Min(spec(J, 1, 14), null),
+        Feature.HEX_COLOR to Min(spec(J, 1, 16), null),
     )
 
     /** 目标版本是否支持该特性。version=null（最新）按支持处理。 */

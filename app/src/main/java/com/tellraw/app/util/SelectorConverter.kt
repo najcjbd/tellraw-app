@@ -463,7 +463,9 @@ object SelectorConverter {
                     (targetVersion == SelectorType.BEDROCK && it.edition == VersionSpec.Edition.BEDROCK)
             }
 
-        // @n 在旧版本不存在 -> 改写成等效的 @e[limit=1,sort=nearest]（保留用户已写的 limit/sort）。
+        val legacyJavaSelector = targetVersion == SelectorType.JAVA &&
+            isLegacyJavaSelectorTarget(versionTarget)
+        // @n 在旧版本不存在 -> 改写成等效选择器（保留用户已写的参数）。
         var effectiveSelector = selector
         if (versionTarget != null &&
             selector.substringBefore('[') == "@n" &&
@@ -472,14 +474,26 @@ object SelectorConverter {
             val oldParams = if ('[' in selector && ']' in selector) {
                 selector.substringAfter('[').substringBeforeLast(']')
             } else ""
-            val extras = mutableListOf<String>()
-            if (!Regex("(^|,)limit=").containsMatchIn(oldParams)) extras.add("limit=1")
-            if (!Regex("(^|,)sort=").containsMatchIn(oldParams)) extras.add("sort=nearest")
-            val body = (if (oldParams.isEmpty()) "" else "$oldParams,") + extras.joinToString(",")
-            effectiveSelector = if (body.isEmpty()) "@e" else "@e[$body]"
-            conversionReminders.add(
-                getStringSafely(context, R.string.at_n_converted_for_target_version, describeVersion(context, versionTarget))
-            )
+            if (legacyJavaSelector) {
+                // Java 1.8–1.12 没有 limit/sort，但有旧 c；@e[c=1] 近似最近 1 个实体。
+                val extras = mutableListOf<String>()
+                if (!Regex("(^|,)c=").containsMatchIn(oldParams)) extras.add("c=1")
+                val body = (if (oldParams.isEmpty()) "" else "$oldParams,") + extras.joinToString(",")
+                effectiveSelector = if (body.isEmpty()) "@e" else "@e[$body]"
+                conversionReminders.add(
+                    "目标版本 ${describeVersion(context, versionTarget)} 不支持 @n（也没有 limit/sort）；" +
+                        "已改写为 @e[c=1] 近似最近一个实体，旧版 c 的排序语义请自行核对"
+                )
+            } else {
+                val extras = mutableListOf<String>()
+                if (!Regex("(^|,)limit=").containsMatchIn(oldParams)) extras.add("limit=1")
+                if (!Regex("(^|,)sort=").containsMatchIn(oldParams)) extras.add("sort=nearest")
+                val body = (if (oldParams.isEmpty()) "" else "$oldParams,") + extras.joinToString(",")
+                effectiveSelector = if (body.isEmpty()) "@e" else "@e[$body]"
+                conversionReminders.add(
+                    getStringSafely(context, R.string.at_n_converted_for_target_version, describeVersion(context, versionTarget))
+                )
+            }
         }
 
         // Java版特有参数（完全不支持，无法转换）
@@ -534,7 +548,9 @@ object SelectorConverter {
         // 双版本实体 ID：两版写法都识别；按目标版本改写成该版本认可的 ID。
         // 同一条输入里同时出现同一实体的两版 ID -> 提醒（多半是写重了/混用了两版语法）。
         EntityIdAliases.detectMixedEditionIds(effectiveSelector)?.let { conversionReminders.add(it) }
-        paramsPart = convertEntityTypeIds(paramsPart, targetVersion, context, conversionReminders)
+        paramsPart = convertEntityTypeIds(
+            paramsPart, targetVersion, context, conversionReminders, versionTarget
+        )
 
         // 处理 scores 参数的反选（基岩版特有功能）
         // 注意：必须在 mergeDuplicateParameters 之后处理，因为mergeDuplicateParameters可能改变了参数格式
@@ -629,13 +645,21 @@ object SelectorConverter {
 
         // 根据目标版本进行参数转换
         if (targetVersion == SelectorType.JAVA) {
-            // 基岩版到Java版的参数转换
-            paramsPart = convertR_RmToDistance(paramsPart, conversionReminders, context)
-            paramsPart = convertRotationParameter(paramsPart, "x_rotation", "rxm", "rx", conversionReminders, context, toJava = true)
-            paramsPart = convertRotationParameter(paramsPart, "y_rotation", "rym", "ry", conversionReminders, context, toJava = true)
-            paramsPart = convertL_LmToLevel(paramsPart, conversionReminders, context)
-            paramsPart = convertMToGamemode(paramsPart, conversionReminders, context)
-            paramsPart = convertCToLimitSort(paramsPart, conversionReminders, context, selectorVar)
+            if (legacyJavaSelector) {
+                // Java 1.8–1.12 使用旧选择器参数（r/rm、rx/ry、m、l/lm、c），不能用 1.13+ 的
+                // distance/x_rotation/level/gamemode/limit/sort。这里做反向转换与不支持项移除。
+                paramsPart = convertLegacyJavaSelectorParams(
+                    paramsPart, versionTarget, conversionReminders, context
+                )
+            } else {
+                // 基岩版到Java版的参数转换
+                paramsPart = convertR_RmToDistance(paramsPart, conversionReminders, context)
+                paramsPart = convertRotationParameter(paramsPart, "x_rotation", "rxm", "rx", conversionReminders, context, toJava = true)
+                paramsPart = convertRotationParameter(paramsPart, "y_rotation", "rym", "ry", conversionReminders, context, toJava = true)
+                paramsPart = convertL_LmToLevel(paramsPart, conversionReminders, context)
+                paramsPart = convertMToGamemode(paramsPart, conversionReminders, context)
+                paramsPart = convertCToLimitSort(paramsPart, conversionReminders, context, selectorVar)
+            }
         } else if (targetVersion == SelectorType.BEDROCK) {
             // Java版到基岩版的参数转换
             paramsPart = convertDistanceParameters(paramsPart, conversionReminders, context)
@@ -883,10 +907,69 @@ object SelectorConverter {
         val filteredParams = mutableListOf<String>()
         val removedParams = mutableListOf<String>()
         removedParams.addAll(unparsableParams)
-        
+        // Java 1.13+ 的 @a/@p/@r 本身只选玩家，服务器明确拒绝再写 type=（"Option 'type' isn't applicable here"）。
+        var playerOnlyBaseTypeRule = targetVersion == SelectorType.JAVA &&
+            selectorVar in setOf("@a", "@p", "@r") && !legacyJavaSelector
+        var emptyPlayerSelector = false
+
         for (param in params) {
             if ('=' in param) {
                 val paramName = param.split('=')[0].trim()
+                if (playerOnlyBaseTypeRule && paramName == "type") {
+                    val rawType = param.substringAfter('=').trim()
+                        .removeSurrounding("\"").removeSurrounding("'")
+                    val neg = rawType.startsWith("!")
+                    val bodyRaw = (if (neg) rawType.drop(1) else rawType).trim()
+                    val body = bodyRaw.lowercase()
+                    val isPlayer = body == "player" || body == "minecraft:player"
+                    if (!neg && isPlayer) {
+                        conversionReminders.add(
+                            "Java 1.13+ 的 $selectorVar 本身只选玩家，不允许再写 type=player；已移除该冗余参数"
+                        )
+                        continue
+                    }
+                    if (neg && !isPlayer && !body.startsWith("#") && body.isNotEmpty()) {
+                        conversionReminders.add(
+                            "Java 1.13+ 的 $selectorVar 只选玩家，type=!$bodyRaw 对玩家恒成立；已移除该冗余参数"
+                        )
+                        continue
+                    }
+                    if (body.startsWith("#")) {
+                        // 实体类型标签是否包含 player 无法从选择器静态确定；改用 @e[type=#tag]
+                        // 保留标签过滤本身，并提醒 base 已变化。
+                        selectorVar = "@e"
+                        playerOnlyBaseTypeRule = false
+                        conversionReminders.add(
+                            "Java 1.13+ 不允许 $paramName=#标签 与 @a/@p/@r 组合；已改为 @e[$param]，" +
+                                "若该类型标签包含 player 可能额外选中/漏选，请自行核对"
+                        )
+                        filteredParams.add(param)
+                        continue
+                    }
+                    // 正条件 type=非玩家 或 type=!player：与“只选玩家”的 base 求交为空。
+                    // 用 @e[type=player,name=] 表达空结果（Java 1.13+ 合法且不匹配任何玩家）。
+                    emptyPlayerSelector = true
+                    conversionReminders.add(
+                        "Java 1.13+ 的 $selectorVar 只选玩家，$param 与它组合结果为空；" +
+                            "已改写为空选择器 @e[type=player,name=]（其余参数不再保留）"
+                    )
+                    break
+                }
+
+                // 旧版 Java 选择器（<1.13）不支持下面这些 1.13+ 参数；转换后若有残留必须去掉
+                if (legacyJavaSelector && paramName in setOf(
+                        "scores", "nbt", "advancements", "predicate", "attributes",
+                        "distance", "x_rotation", "y_rotation", "level", "gamemode",
+                        "limit", "sort"
+                    )
+                ) {
+                    removedParams.add(paramName)
+                    val verLabel = versionTarget?.let { describeVersion(context, it) } ?: "旧版 Java"
+                    conversionReminders.add(
+                        "目标版本 $verLabel 的选择器不支持 $paramName 参数（1.13+ 才有），已移除"
+                    )
+                    continue
+                }
 
                 // 具体目标版本不支持该参数 -> Java 侧写不出等效条件，明确丢弃 + 提醒
                 // （不能静默留下一个目标版本会报错的参数，也不能当成"没选中"）。
@@ -977,6 +1060,9 @@ object SelectorConverter {
             }
         }
         
+        if (emptyPlayerSelector) {
+            return Triple("@e[type=player,name=]", conversionReminders, removedParams)
+        }
         // 重构选择器
         val newSelector = if (filteredParams.isNotEmpty()) {
             val newParamsPart = "[" + filteredParams.joinToString(",") + "]"
@@ -1053,7 +1139,8 @@ object SelectorConverter {
         paramsPart: String,
         targetVersion: SelectorType,
         context: Context,
-        reminders: MutableList<String>
+        reminders: MutableList<String>,
+        versionTarget: VersionSpec? = null
     ): String {
         // 只处理顶层参数：不能用正则扫全串，否则 scores={a=1,type=2} 里的 type= 也会被误改
         val parts = ExecCondSupport.splitTopLevel(paramsPart, ',')
@@ -1065,7 +1152,7 @@ object SelectorConverter {
             val neg = raw.startsWith("!")
             val id = if (neg) raw.substring(1) else raw
             val converted = when (targetVersion) {
-                SelectorType.JAVA -> EntityIdAliases.toJava(id)
+                SelectorType.JAVA -> EntityIdAliases.toJavaForVersion(id, versionTarget)
                 SelectorType.BEDROCK -> EntityIdAliases.toBedrock(id)
                 else -> id
             }
@@ -1484,6 +1571,181 @@ object SelectorConverter {
     
     // 以下是各种参数转换的具体实现
     
+    private fun isLegacyJavaSelectorTarget(target: VersionSpec?): Boolean =
+        target != null && target != VersionSpec.LATEST &&
+            target.edition == VersionSpec.Edition.JAVA && !target.atLeast(1, 13)
+
+    private fun convertLegacyJavaSelectorParams(
+        paramsPart: String,
+        versionTarget: VersionSpec?,
+        reminders: MutableList<String>,
+        context: Context
+    ): String {
+        val kept = mutableListOf<String>()
+        var distLo: String? = null
+        var distHi: String? = null
+        var xLo: String? = null
+        var xHi: String? = null
+        var yLo: String? = null
+        var yHi: String? = null
+        var lvlLo: String? = null
+        var lvlHi: String? = null
+        var limitVal: String? = null
+        var sortVal: String? = null
+        var cPresent = false
+
+        fun numLess(a: String, b: String): Boolean =
+            (a.toDoubleOrNull() ?: Double.MAX_VALUE) < (b.toDoubleOrNull() ?: Double.MAX_VALUE)
+        fun maxBound(cur: String?, v: String?): String? =
+            when {
+                v == null -> cur
+                cur == null -> v
+                numLess(cur, v) -> v
+                else -> cur
+            }
+        fun minBound(cur: String?, v: String?): String? =
+            when {
+                v == null -> cur
+                cur == null -> v
+                numLess(v, cur) -> v
+                else -> cur
+            }
+
+        fun parseRange(raw: String): Pair<String?, String?>? {
+            val t = raw.trim()
+            if (".." in t) {
+                val a = t.substringBefore("..").trim()
+                val b = t.substringAfter("..").trim()
+                if (a.isNotEmpty() && a.toDoubleOrNull() == null) return null
+                if (b.isNotEmpty() && b.toDoubleOrNull() == null) return null
+                if (a.isEmpty() && b.isEmpty()) return null
+                return a.ifEmpty { null } to b.ifEmpty { null }
+            }
+            if (t.toDoubleOrNull() == null) return null
+            return t to t
+        }
+
+        for (part in ExecCondSupport.splitTopLevel(paramsPart, ',')) {
+            val eq = ExecCondSupport.indexOfTopLevel(part, '=')
+            if (eq <= 0) {
+                kept.add(part)
+                continue
+            }
+            val key = part.substring(0, eq).trim()
+            val value = part.substring(eq + 1).trim()
+            when (key.lowercase()) {
+                "distance" -> {
+                    val range = parseRange(value)
+                    if (range == null) {
+                        reminders.add("旧版 Java 选择器不支持 distance=$value（无法转换），已移除")
+                    } else {
+                        distLo = maxBound(distLo, range.first)
+                        distHi = minBound(distHi, range.second)
+                        reminders.add(
+                            "Java <1.13 无 distance：已改写为旧参数" +
+                                (if (distLo != null) " rm=$distLo" else "") +
+                                (if (distHi != null) " r=$distHi" else "") + "（请自行核对）"
+                        )
+                    }
+                }
+                "x_rotation", "y_rotation" -> {
+                    val range = parseRange(value)
+                    val isX = key.lowercase() == "x_rotation"
+                    if (range == null) {
+                        reminders.add("旧版 Java 选择器不支持 $key=$value（无法转换），已移除")
+                    } else if (isX) {
+                        xLo = maxBound(xLo, range.first)
+                        xHi = minBound(xHi, range.second)
+                        reminders.add("Java <1.13 无 x_rotation：已改写为旧参数 rxm/rx（请自行核对）")
+                    } else {
+                        yLo = maxBound(yLo, range.first)
+                        yHi = minBound(yHi, range.second)
+                        reminders.add("Java <1.13 无 y_rotation：已改写为旧参数 rym/ry（请自行核对）")
+                    }
+                }
+                "level" -> {
+                    val range = parseRange(value)
+                    if (range == null || (range.first != null && range.first!!.toIntOrNull() == null) ||
+                        (range.second != null && range.second!!.toIntOrNull() == null)
+                    ) {
+                        reminders.add("旧版 Java 选择器不支持 level=$value（无法转换），已移除")
+                    } else {
+                        lvlLo = maxBound(lvlLo, range.first)
+                        lvlHi = minBound(lvlHi, range.second)
+                        reminders.add("Java <1.13 无 level：已改写为旧参数 lm/l（请自行核对）")
+                    }
+                }
+                "gamemode" -> {
+                    val neg = value.startsWith("!")
+                    val gm = if (neg) value.drop(1).trim() else value
+                    val mapped = when (gm.lowercase()) {
+                        "survival", "s", "0" -> "0"
+                        "creative", "c", "1" -> "1"
+                        "adventure", "a", "2" -> "2"
+                        "spectator", "sp", "3" ->
+                            if (versionTarget?.atLeast(1, 8) == true) "3" else null
+                        else -> null
+                    }
+                    if (mapped == null || neg) {
+                        reminders.add("旧版 Java 选择器不支持 gamemode=$value（无法安全转换），已移除")
+                    } else {
+                        kept.add("m=$mapped")
+                        reminders.add("Java <1.13 用 m=0/1/2/3：已将 gamemode=$value 改写为 m=$mapped（请自行核对）")
+                    }
+                }
+                "limit" -> {
+                    if (value.toIntOrNull() == null) {
+                        reminders.add("旧版 Java 选择器不支持 limit=$value，已移除")
+                    } else {
+                        limitVal = value
+                    }
+                }
+                "sort" -> sortVal = value
+                "c" -> {
+                    cPresent = true
+                    kept.add(part)
+                }
+                "type" -> {
+                    val tv = value.removeSurrounding("\"").removeSurrounding("'").trim()
+                    if (tv.startsWith("#") || tv.startsWith("!#")) {
+                        reminders.add("Java <1.13 不支持 type=#实体标签（1.13+ 才有），已移除该条件")
+                    } else {
+                        kept.add(part)
+                    }
+                }
+                "scores", "nbt", "advancements", "predicate", "attributes" -> {
+                    reminders.add(
+                        "目标 Java <1.13 不支持 $key 选择器参数（1.13+ 才有），已移除"
+                    )
+                }
+                else -> kept.add(part)
+            }
+        }
+
+        if (limitVal != null) {
+            if (cPresent) {
+                reminders.add("已存在 c 参数，未再把 limit=$limitVal 转为 c（请自行核对）")
+            } else if (sortVal == null || sortVal == "nearest" || sortVal == "arbitrary") {
+                kept.add("c=$limitVal")
+                reminders.add("Java <1.13 无 limit：已改写为旧参数 c=$limitVal（排序语义请自行核对）")
+            } else {
+                reminders.add("Java <1.13 不支持 sort=$sortVal，已移除 limit=$limitVal（请自行核对）")
+            }
+        } else if (sortVal != null && sortVal != "nearest" && sortVal != "arbitrary") {
+            reminders.add("Java <1.13 不支持 sort=$sortVal，已移除")
+        }
+
+        if (distLo != null) kept.add("rm=$distLo")
+        if (distHi != null) kept.add("r=$distHi")
+        if (xLo != null) kept.add("rxm=$xLo")
+        if (xHi != null) kept.add("rx=$xHi")
+        if (yLo != null) kept.add("rym=$yLo")
+        if (yHi != null) kept.add("ry=$yHi")
+        if (lvlLo != null) kept.add("lm=$lvlLo")
+        if (lvlHi != null) kept.add("l=$lvlHi")
+        return kept.joinToString(",")
+    }
+
     private fun convertR_RmToDistance(paramsPart: String, reminders: MutableList<String>, context: Context): String {
         var result = paramsPart
 
@@ -2837,16 +3099,32 @@ object SelectorConverter {
         // 新版 count:N（整数，堆栈用数据组件）；旧版（pre-1.20.5）是堆栈层级的 Count:Nb（大写 C、字节值）
         val countPart = if (processedQuantity == null) ""
             else if (legacy) ",Count:${processedQuantity}b" else ",count:${processedQuantity}"
-        // 旧版（pre-1.20.5）没有 equipment 字段：副手/装备改用玩家 Inventory 数字槽
-        // （头盔 103b/胸甲 102b/护腿 101b/靴子 100b/副手 -106b；2026-10-07 在 1.20.4 真机实测）。
+        // 旧版（pre-1.20.5）没有 equipment 字段：
+        //  - 玩家：副手/装备用 Inventory 数字槽（头盔 103b/胸甲 102b/护腿 101b/靴子 100b/副手 -106b；1.20.4 实机）
+        //  - 非玩家生物：旧版实体 NBT 是 HandItems/ArmorItems；且 Java nbt 的列表匹配是无序子集，
+        //    无法区分主手/副手或具体护甲槽，只能近似（1.20.4 实机验证）
         val legacyInv = { s: Int -> "nbt={Inventory:[{Slot:${s}b,id:\"$itemId\"$countPart}]}" }
+        val legacyMobHand = {
+            reminders.add(
+                "旧版（<1.20.5）非玩家没有 equipment 字段，已改用 HandItems 近似；" +
+                    "Java nbt 的列表匹配不区分主手/副手，只能判断该物品在双手中"
+            )
+            "nbt={HandItems:[{id:\"$itemId\"$countPart}]}"
+        }
+        val legacyMobArmor = {
+            reminders.add(
+                "旧版（<1.20.5）非玩家没有 equipment 字段，已改用 ArmorItems 近似；" +
+                    "Java nbt 的列表匹配不区分具体护甲槽位"
+            )
+            "nbt={ArmorItems:[{id:\"$itemId\"$countPart}]}"
+        }
 
         // 根据位置类型转换
         return when (location) {
-            // 主手：玩家用 SelectedItem、非玩家用 equipment.mainhand（能确定才区分；不确定保留 SelectedItem 并提醒）
+            // 主手：玩家用 SelectedItem、非玩家用 equipment.mainhand（旧版非玩家用 HandItems）
             "slot.weapon.mainhand" -> when (entityKind) {
                 SelectorEntityKind.Kind.NON_PLAYER_ONLY ->
-                    "nbt={equipment:{mainhand:{id:\"$itemId\"$countPart}}}"
+                    if (legacy) legacyMobHand() else "nbt={equipment:{mainhand:{id:\"$itemId\"$countPart}}}"
                 SelectorEntityKind.Kind.PLAYER_ONLY ->
                     "nbt={SelectedItem:{id:\"$itemId\"$countPart}}"
                 else -> {
@@ -2854,16 +3132,31 @@ object SelectorConverter {
                     "nbt={SelectedItem:{id:\"$itemId\"$countPart}}"
                 }
             }
-            "slot.weapon.offhand" ->
-                if (legacy) legacyInv(-106) else "nbt={equipment:{offhand:{id:\"$itemId\"$countPart}}}"
-            "slot.armor.head" ->
-                if (legacy) legacyInv(103) else "nbt={equipment:{head:{id:\"$itemId\"$countPart}}}"
-            "slot.armor.chest" ->
-                if (legacy) legacyInv(102) else "nbt={equipment:{chest:{id:\"$itemId\"$countPart}}}"
-            "slot.armor.legs" ->
-                if (legacy) legacyInv(101) else "nbt={equipment:{legs:{id:\"$itemId\"$countPart}}}"
-            "slot.armor.feet" ->
-                if (legacy) legacyInv(100) else "nbt={equipment:{feet:{id:\"$itemId\"$countPart}}}"
+            "slot.weapon.offhand" -> when {
+                legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> legacyMobHand()
+                legacy -> legacyInv(-106)
+                else -> "nbt={equipment:{offhand:{id:\"$itemId\"$countPart}}}"
+            }
+            "slot.armor.head" -> when {
+                legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> legacyMobArmor()
+                legacy -> legacyInv(103)
+                else -> "nbt={equipment:{head:{id:\"$itemId\"$countPart}}}"
+            }
+            "slot.armor.chest" -> when {
+                legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> legacyMobArmor()
+                legacy -> legacyInv(102)
+                else -> "nbt={equipment:{chest:{id:\"$itemId\"$countPart}}}"
+            }
+            "slot.armor.legs" -> when {
+                legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> legacyMobArmor()
+                legacy -> legacyInv(101)
+                else -> "nbt={equipment:{legs:{id:\"$itemId\"$countPart}}}"
+            }
+            "slot.armor.feet" -> when {
+                legacy && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY -> legacyMobArmor()
+                legacy -> legacyInv(100)
+                else -> "nbt={equipment:{feet:{id:\"$itemId\"$countPart}}}"
+            }
             "slot.hotbar", "slot.inventory" -> {
                 // 物品栏 → Inventory
                 // 转换规则：

@@ -109,13 +109,18 @@ object TextComponentHelper {
         }
 
         /** 写入 Java 组件 JSON；[onlyMissing] 用于 TEXT：正文里的 § 优先。 */
-        fun applyJavaFields(target: MutableMap<String, Any>, onlyMissing: Boolean = true) {
+        fun applyJavaFields(
+            target: MutableMap<String, Any>,
+            onlyMissing: Boolean = true,
+            versionTarget: com.tellraw.app.model.VersionSpec? = null,
+            warnings: MutableList<String>? = null
+        ) {
             fun put(key: String, value: Any?) {
                 if (value == null) return
                 if (onlyMissing && target.containsKey(key)) return
                 target[key] = value
             }
-            put("color", color)
+            put("color", JavaColorCompat.sanitizeForJava(color, versionTarget, warnings))
             put("bold", bold)
             put("italic", italic)
             put("underlined", underlined)
@@ -740,6 +745,15 @@ object TextComponentHelper {
                         it, mNHandling, mnCFEnabled, context, warnings,
                         separatorAsTextComponent, nbtSyntax, bedrockColorToRgb, target
                     ))
+                }
+                if (!JavaColorCompat.supportsHex(target)) {
+                    val colorEl = o.get("color")
+                    if (colorEl != null && colorEl.isJsonPrimitive && colorEl.asString.startsWith("#")) {
+                        out.addProperty(
+                            "color",
+                            JavaColorCompat.sanitizeForJava(colorEl.asString, target, warnings) ?: colorEl.asString
+                        )
+                    }
                 }
                 val textEl = o.get("text")
                 if (textEl != null && textEl.isJsonPrimitive && '§' in textEl.asString) {
@@ -1785,7 +1799,7 @@ object TextComponentHelper {
         if (!(mainComponent.type == ComponentType.TRANSLATE &&
                 mainComponent.content == SIMPLE_TRANSLATE_KEY)
         ) {
-            mainComponent.style.applyJavaFields(result)
+            mainComponent.style.applyJavaFields(result, versionTarget = target, warnings = warnings)
         }
 
         // 添加extra（如果有子组件）
@@ -1949,7 +1963,7 @@ object TextComponentHelper {
                 if (!(sub.type == ComponentType.TRANSLATE &&
                         sub.content == SIMPLE_TRANSLATE_KEY)
                 ) {
-                    sub.style.applyJavaFields(subMap)
+                    sub.style.applyJavaFields(subMap, versionTarget = target, warnings = warnings)
                 }
                 subMap
             }

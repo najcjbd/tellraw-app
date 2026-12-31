@@ -47,7 +47,12 @@ internal object ExecCondSupport {
      *   （2026-10-07 在 1.20.4 真机实测：这些全 =1；`ArmorItems`/`HandItems` =0；`equipment` 字段当时不存在）。
      * 主手两版都用 `SelectedItem`（1.20.4 实测 =1，无需区分）。
      */
-    fun hasitemObjectToJavaNbt(obj: String, legacyCount: Boolean = false, legacySlots: Boolean = false): String? {
+    fun hasitemObjectToJavaNbt(
+        obj: String,
+        legacyCount: Boolean = false,
+        legacySlots: Boolean = false,
+        entityKind: SelectorEntityKind.Kind = SelectorEntityKind.Kind.AMBIGUOUS
+    ): String? {
         val h = parseHasitemObject(obj)
         val item = h.item ?: return null
         val id = addNs(item)
@@ -64,13 +69,37 @@ internal object ExecCondSupport {
         }
         val n = h.slot?.toIntOrNull()
         val invSlot: (Int) -> String = { "{Inventory:[{Slot:${it}b,$idPart}]}" }
+        // 旧版（<1.20.5）非玩家没有 equipment/SelectedItem，实体 NBT 是 HandItems/ArmorItems；
+        // nbt 列表匹配不区分槽位（1.20.4 实机验证），只能近似。
+        val legacyMob = legacyCount && entityKind == SelectorEntityKind.Kind.NON_PLAYER_ONLY
         return when (h.location) {
-            "slot.weapon.mainhand" -> "{SelectedItem:{$idPart}}"
-            "slot.weapon.offhand" -> if (legacySlots) invSlot(-106) else "{equipment:{offhand:{$idPart}}}"
-            "slot.armor.head" -> if (legacySlots) invSlot(103) else "{equipment:{head:{$idPart}}}"
-            "slot.armor.chest" -> if (legacySlots) invSlot(102) else "{equipment:{chest:{$idPart}}}"
-            "slot.armor.legs" -> if (legacySlots) invSlot(101) else "{equipment:{legs:{$idPart}}}"
-            "slot.armor.feet" -> if (legacySlots) invSlot(100) else "{equipment:{feet:{$idPart}}}"
+            "slot.weapon.mainhand" ->
+                if (legacyMob) "{HandItems:[{$idPart}]}" else "{SelectedItem:{$idPart}}"
+            "slot.weapon.offhand" -> when {
+                legacyMob -> "{HandItems:[{$idPart}]}"
+                legacySlots -> invSlot(-106)
+                else -> "{equipment:{offhand:{$idPart}}}"
+            }
+            "slot.armor.head" -> when {
+                legacyMob -> "{ArmorItems:[{$idPart}]}"
+                legacySlots -> invSlot(103)
+                else -> "{equipment:{head:{$idPart}}}"
+            }
+            "slot.armor.chest" -> when {
+                legacyMob -> "{ArmorItems:[{$idPart}]}"
+                legacySlots -> invSlot(102)
+                else -> "{equipment:{chest:{$idPart}}}"
+            }
+            "slot.armor.legs" -> when {
+                legacyMob -> "{ArmorItems:[{$idPart}]}"
+                legacySlots -> invSlot(101)
+                else -> "{equipment:{legs:{$idPart}}}"
+            }
+            "slot.armor.feet" -> when {
+                legacyMob -> "{ArmorItems:[{$idPart}]}"
+                legacySlots -> invSlot(100)
+                else -> "{equipment:{feet:{$idPart}}}"
+            }
             "slot.hotbar" -> if (n != null) invSlot(n) else null
             "slot.inventory" -> if (n != null) invSlot(n + 9) else null
             // 末影箱在 Java 的 NBT 里是 EnderItems（Slot 就是箱内编号）
