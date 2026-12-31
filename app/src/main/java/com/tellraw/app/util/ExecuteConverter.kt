@@ -191,6 +191,82 @@ object ExecuteConverter {
     }
 
     /**
+     * 对 execute 前缀里的原版物品/方块 ID 按目标版本做已知重命名改写与可用性提醒。
+     * 覆盖 hasitem 的 `item=...`、NBT `id:"..."` 以及 Java `items ... <predicate>` 的开头 ID。
+     */
+    fun applyVanillaIdTargetPolicy(
+        text: String,
+        edition: com.tellraw.app.model.VanillaIdAvailability.Edition,
+        versionTarget: VersionSpec?,
+        reminders: MutableList<String>
+    ): String {
+        if (versionTarget == null || versionTarget == VersionSpec.LATEST) return text
+        val expected = if (edition == com.tellraw.app.model.VanillaIdAvailability.Edition.JAVA)
+            VersionSpec.Edition.JAVA else VersionSpec.Edition.BEDROCK
+        if (versionTarget.edition != expected) return text
+        val label = (if (expected == VersionSpec.Edition.JAVA) "Java " else "基岩 ") +
+            versionTarget.parts.joinToString(".")
+        val seen = mutableSetOf<String>()
+        fun handle(rawId: String, kind: com.tellraw.app.model.VanillaIdAvailability.Kind): String {
+            val rewritten = com.tellraw.app.model.VanillaIdAvailability.rewriteForTarget(
+                rawId, edition, kind, versionTarget
+            )
+            val finalId = rewritten ?: rawId
+            val key = "${kind.name}:$rawId->$finalId"
+            if (seen.add(key)) {
+                if (rewritten != null && rewritten != rawId) {
+                    val kLabel = if (kind == com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM) "物品" else "方块"
+                    reminders.add("${kLabel} ID $rawId 已按目标版本改写为 $rewritten")
+                }
+                val issue = com.tellraw.app.model.VanillaIdAvailability.issue(
+                    finalId, edition, kind, versionTarget
+                )
+                if (issue != null) {
+                    val kLabel = if (kind == com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM) "物品" else "方块"
+                    reminders.add(
+                        if (issue.removedAtLabel != null) {
+                            "目标版本 $label 不支持$kLabel ${issue.id}（自 ${issue.removedAtLabel} 起已移除/更名）"
+                        } else {
+                            "目标版本 $label 尚未加入$kLabel ${issue.id}（从 ${issue.minLabel} 开始加入）"
+                        }
+                    )
+                }
+            }
+            return finalId
+        }
+        var result = text
+        result = Regex("(?i)(\\bitem=)([\"']?)([a-z0-9_:-]+)\\2").replace(result) { m ->
+            val q = m.groupValues[2]
+            m.groupValues[1] + q + handle(m.groupValues[3], com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM) + q
+        }
+        result = Regex("(?i)(\\bid\\s*:\\s*)([\"'])([a-z0-9_:-]+)\\2").replace(result) { m ->
+            val q = m.groupValues[2]
+            m.groupValues[1] + q + handle(m.groupValues[3], com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM) + q
+        }
+        // Java items entity <target> <slots> <predicate_spec>
+        result = Regex("(?i)(\\bitems\\s+entity\\s+\\S+\\s+\\S+\\s+)([^\\s]+)").replace(result) { m ->
+            val pred = m.groupValues[2]
+            val bracket = pred.indexOf('[')
+            val head = if (bracket >= 0) pred.substring(0, bracket) else pred
+            val tail = if (bracket >= 0) pred.substring(bracket) else ""
+            val rewrittenHead = if (head.startsWith("#") || head == "*" || head.startsWith("!") || head.isEmpty()) head
+            else handle(head, com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM)
+            m.groupValues[1] + rewrittenHead + tail
+        }
+        // Java items block <x> <y> <z> <slots> <predicate_spec>
+        result = Regex("(?i)(\\bitems\\s+block\\s+\\S+\\s+\\S+\\s+\\S+\\s+\\S+\\s+)([^\\s]+)").replace(result) { m ->
+            val pred = m.groupValues[2]
+            val bracket = pred.indexOf('[')
+            val head = if (bracket >= 0) pred.substring(0, bracket) else pred
+            val tail = if (bracket >= 0) pred.substring(bracket) else ""
+            val rewrittenHead = if (head.startsWith("#") || head == "*" || head.startsWith("!") || head.isEmpty()) head
+            else handle(head, com.tellraw.app.model.VanillaIdAvailability.Kind.ITEM)
+            m.groupValues[1] + rewrittenHead + tail
+        }
+        return result
+    }
+
+    /**
      * 组合出最终命令：`<转换后的 execute 前缀> run <tellraw 命令>`（需求七.3"本 App 的产物是
      * 'execute 前缀 + tellraw 命令'这一整条命令"）。
      *

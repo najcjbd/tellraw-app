@@ -1145,7 +1145,66 @@ object SelectorConverter {
             }
         }
 
-        return Triple(finalSelector, removedParams, conversionReminders)
+        val checkedSelector = applyVanillaIdVersionPolicy(
+            finalSelector, targetVersion, versionTarget, context, conversionReminders
+        )
+        return Triple(checkedSelector, removedParams, conversionReminders)
+    }
+
+    /**
+     * 选择器里可能带物品/方块 ID（Bedrock hasitem `item=`、Java NBT `id:"..."`）：
+     * 按目标版本做已知重命名改写，并对未加入/已移除的 ID 给出提醒。
+     */
+    private fun applyVanillaIdVersionPolicy(
+        selector: String,
+        targetVersion: SelectorType,
+        versionTarget: VersionSpec?,
+        context: Context,
+        reminders: MutableList<String>
+    ): String {
+        if (versionTarget == null) return selector
+        val edition = when (targetVersion) {
+            SelectorType.JAVA -> VanillaIdAvailability.Edition.JAVA
+            SelectorType.BEDROCK -> VanillaIdAvailability.Edition.BEDROCK
+            else -> return selector
+        }
+        var result = selector
+        val seen = mutableSetOf<String>()
+        fun handle(rawId: String, kind: VanillaIdAvailability.Kind): String {
+            val rewritten = VanillaIdAvailability.rewriteForTarget(rawId, edition, kind, versionTarget)
+            val finalId = rewritten ?: rawId
+            val key = "${kind.name}:$rawId->$finalId"
+            if (seen.add(key)) {
+                if (rewritten != null && rewritten != rawId) {
+                    val label = if (kind == VanillaIdAvailability.Kind.ITEM) "物品" else "方块"
+                    reminders.add("${label} ID $rawId 已按目标版本改写为 $rewritten")
+                }
+                val issue = VanillaIdAvailability.issue(finalId, edition, kind, versionTarget)
+                if (issue != null) {
+                    val label = if (kind == VanillaIdAvailability.Kind.ITEM) "物品" else "方块"
+                    val ver = describeVersion(context, versionTarget)
+                    reminders.add(
+                        if (issue.removedAtLabel != null) {
+                            "目标版本 $ver 不支持$label ${issue.id}（自 ${issue.removedAtLabel} 起已移除/更名）"
+                        } else {
+                            "目标版本 $ver 尚未加入$label ${issue.id}（从 ${issue.minLabel} 开始加入）"
+                        }
+                    )
+                }
+            }
+            return finalId
+        }
+        // 基岩 hasitem 的 item=<id>（含引号形式）
+        result = Regex("(?i)(\\bitem=)([\"']?)([a-z0-9_:-]+)\\2").replace(result) { m ->
+            val q = m.groupValues[2]
+            m.groupValues[1] + q + handle(m.groupValues[3], VanillaIdAvailability.Kind.ITEM) + q
+        }
+        // Java NBT 物品 id:"..." / id:'...'；未知/实体 id 不会被表命中，不改写
+        result = Regex("(?i)(\\bid\\s*:\\s*)([\"'])([a-z0-9_:-]+)\\2").replace(result) { m ->
+            val q = m.groupValues[2]
+            m.groupValues[1] + q + handle(m.groupValues[3], VanillaIdAvailability.Kind.ITEM) + q
+        }
+        return result
     }
     
     /**

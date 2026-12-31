@@ -758,4 +758,50 @@ class ExecuteConverterAuditTest {
         ).orEmpty()
         assertTrue(out120, out120.contains("type=minecraft:zombified_piglin"))
     }
+
+
+    @Test
+    fun executePrefixVanillaItemIdPolicy() {
+        val v204 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val reminders = mutableListOf<String>()
+        val out = ExecuteConverter.applyVanillaIdTargetPolicy(
+            "execute as @e if items entity @s weapon.mainhand minecraft:grass run say hi",
+            com.tellraw.app.model.VanillaIdAvailability.Edition.JAVA,
+            v204, reminders
+        )
+        assertTrue(out, out.contains("minecraft:short_grass"))
+        assertTrue(reminders.toString(), reminders.any { it.contains("改写") })
+        val reminders2 = mutableListOf<String>()
+        val out2 = ExecuteConverter.applyVanillaIdTargetPolicy(
+            "execute as @e if items entity @s weapon.mainhand minecraft:short_grass run say hi",
+            com.tellraw.app.model.VanillaIdAvailability.Edition.JAVA,
+            com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 2)
+            ), reminders2
+        )
+        assertTrue(out2, out2.contains("minecraft:grass"))
+        assertTrue(reminders2.toString(), reminders2.any { it.contains("改写") })
+        val remindersNotYet = mutableListOf<String>()
+        val outNotYet = ExecuteConverter.applyVanillaIdTargetPolicy(
+            "execute as @e if items entity @s weapon.mainhand minecraft:copper_golem_statue run say hi",
+            com.tellraw.app.model.VanillaIdAvailability.Edition.JAVA,
+            com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 5)
+            ), remindersNotYet
+        )
+        assertTrue(outNotYet, outNotYet.contains("copper_golem_statue"))
+        assertTrue(remindersNotYet.toString(), remindersNotYet.any { it.contains("尚未加入") })
+        val reminders3 = mutableListOf<String>()
+        val out3 = ExecuteConverter.applyVanillaIdTargetPolicy(
+            "execute as @a[hasitem={item=mace}] run say hi",
+            com.tellraw.app.model.VanillaIdAvailability.Edition.BEDROCK,
+            com.tellraw.app.model.VersionSpec(
+                com.tellraw.app.model.VersionSpec.Edition.BEDROCK, listOf(1, 20, 0)
+            ), reminders3
+        )
+        assertTrue(out3, out3.contains("item=mace"))
+        assertTrue(reminders3.toString(), reminders3.any { it.contains("mace") && it.contains("尚未加入") })
+    }
 }

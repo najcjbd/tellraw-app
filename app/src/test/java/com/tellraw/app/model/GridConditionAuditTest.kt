@@ -288,4 +288,39 @@ class GridConditionAuditTest {
         )
         assertTrue(contentItems.notes.joinToString(), contentItems.ok)
     }
+
+
+    @Test
+    fun vanillaItemAndBlockIdsAreVersionCheckedInGrid() {
+        // 1.21.5 目标：grass 已更名，按 short_grass 匹配
+        val p2 = EditableGridEntity(
+            uid = "p2", id = "minecraft:player", inventory = "0=minecraft:short_grass"
+        ).toGridEntity()
+        val grass = eval(
+            "if items entity @s hotbar.0 minecraft:grass",
+            entity = p2, all = listOf(p2),
+            target = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 21, 5))
+        )
+        assertTrue(grass.notes.joinToString(), grass.ok)
+        assertTrue(grass.notes.joinToString(), grass.notes.any { it.contains("grass") && it.contains("short_grass") })
+        // 1.20.5 目标：copper_golem_statue 尚未加入 -> 中性并提示
+        val p3 = EditableGridEntity(uid = "p3", id = "minecraft:player", inventory = "0=minecraft:copper_golem_statue").toGridEntity()
+        val futureItem = eval(
+            "if items entity @s hotbar.0 minecraft:copper_golem_statue",
+            entity = p3, all = listOf(p3),
+            target = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 20, 5))
+        )
+        assertTrue(futureItem.notes.joinToString(), futureItem.notes.any { it.contains("copper_golem_statue") && it.contains("尚未加入") })
+        // 方块 ID 跨版本改写：1.12.2 的 grass 对应现代 grass_block
+        val world = GridConditionEvaluator.GridWorld(
+            blocks = mapOf("0,-60,0" to GridConditionEvaluator.GridBlock("minecraft:grass_block"))
+        )
+        val blk = eval(
+            "if block 0 -60 0 minecraft:grass_block",
+            world = world,
+            target = VersionSpec(VersionSpec.Edition.JAVA, listOf(1, 12, 2))
+        )
+        assertTrue(blk.notes.joinToString(), blk.ok)
+        assertTrue(blk.notes.joinToString(), blk.notes.any { it.contains("grass_block") && it.contains("grass") })
+    }
 }

@@ -1868,7 +1868,10 @@ class TellrawViewModel @Inject constructor(
         val unsupported =
             com.tellraw.app.model.TargetVersionPlanner.unsupportedExecuteToken(converted, target)
         if (unsupported != null) return drop(unsupported)
-        return converted
+        val idEdition = if (direction == ExecuteConverter.Direction.BEDROCK_TO_JAVA)
+            com.tellraw.app.model.VanillaIdAvailability.Edition.JAVA
+        else com.tellraw.app.model.VanillaIdAvailability.Edition.BEDROCK
+        return ExecuteConverter.applyVanillaIdTargetPolicy(converted, idEdition, target, warnings)
     }
 
     /**

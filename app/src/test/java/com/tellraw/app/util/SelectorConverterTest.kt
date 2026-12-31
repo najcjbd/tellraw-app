@@ -4281,4 +4281,43 @@ class SelectorConverterTest {
         )
         assertEquals("@r[type=zombie]", atR.first)
     }
+
+
+    @Test
+    fun testVanillaItemIdRenamesAndAvailabilityInSelector() {
+        val v204 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 4)
+        )
+        val v1202 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 20, 2)
+        )
+        val v1144 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.JAVA, listOf(1, 14, 4)
+        )
+        val grassOld = SelectorConverter.filterSelectorParameters(
+            "@a[nbt={Inventory:[{id:\"minecraft:grass\",Slot:0b}]}]",
+            SelectorType.JAVA, context, target = v204
+        )
+        assertTrue(grassOld.first, grassOld.first.contains("short_grass"))
+        assertTrue(grassOld.third.toString(), grassOld.third.any { it.contains("改写") })
+        val grassBack = SelectorConverter.filterSelectorParameters(
+            "@a[nbt={Inventory:[{id:\"minecraft:short_grass\",Slot:0b}]}]",
+            SelectorType.JAVA, context, target = v1202
+        )
+        assertTrue(grassBack.first, grassBack.first.contains("minecraft:grass\""))
+        val dyeRenamed = SelectorConverter.filterSelectorParameters(
+            "@a[nbt={Inventory:[{id:\"minecraft:cactus_green\",Slot:0b}]}]",
+            SelectorType.JAVA, context, target = v1144
+        )
+        assertTrue(dyeRenamed.first, dyeRenamed.first.contains("minecraft:green_dye"))
+        assertFalse(dyeRenamed.first, dyeRenamed.first.contains("cactus_green"))
+        val b120 = com.tellraw.app.model.VersionSpec(
+            com.tellraw.app.model.VersionSpec.Edition.BEDROCK, listOf(1, 20, 0)
+        )
+        val mace = SelectorConverter.filterSelectorParameters(
+            "@e[hasitem={item=mace,location=slot.weapon.mainhand}]",
+            SelectorType.BEDROCK, context, target = b120
+        )
+        assertTrue(mace.third.toString(), mace.third.any { it.contains("mace") && it.contains("尚未加入") })
+    }
 }
