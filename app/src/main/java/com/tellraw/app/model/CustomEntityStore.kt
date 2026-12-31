@@ -26,12 +26,22 @@ class CustomEntityStore(private val file: File) {
         emptyList()
     }
 
+    @Synchronized
     fun save(list: List<CustomEntity>) {
-        file.parentFile?.mkdirs()
-        file.writeText(gson.toJson(list))
+        try {
+            file.parentFile?.mkdirs()
+            val tmp = File(file.path + ".tmp")
+            tmp.writeText(gson.toJson(list))
+            if (!tmp.renameTo(file)) {
+                file.writeText(tmp.readText())
+                tmp.delete()
+            }
+        } catch (_: Exception) {
+        }
     }
 
     /** 有同 id 就替换，否则追加。返回保存后的完整列表。 */
+    @Synchronized
     fun upsert(entity: CustomEntity): List<CustomEntity> {
         val all = load().toMutableList()
         val i = all.indexOfFirst { it.id == entity.id }
@@ -40,6 +50,7 @@ class CustomEntityStore(private val file: File) {
         return all
     }
 
+    @Synchronized
     fun remove(id: String): List<CustomEntity> {
         val all = load().filterNot { it.id == id }
         save(all)

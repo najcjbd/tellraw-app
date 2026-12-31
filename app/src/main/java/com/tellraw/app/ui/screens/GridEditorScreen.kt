@@ -12,6 +12,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.*
@@ -849,10 +850,14 @@ fun GridEditorScreen(
                                     val pan = ev.calculatePan()
                                     vp = viewportState.value
                                     val nz = (vp.zoom * zoomChange).coerceIn(0.25f, 4f)
-                                    val b = baseBlockPx * nz
+                                    val oldB = baseBlockPx * vp.zoom
+                                    val newB = baseBlockPx * nz
+                                    val centroid = ev.calculateCentroid(useCurrent = false)
+                                    val cx = centroid.x - size.width / 2f
+                                    val cy = centroid.y - size.height / 2f
                                     viewport = Viewport(
-                                        camX = vp.camX - pan.x / b,
-                                        camZ = vp.camZ - pan.y / b,
+                                        camX = vp.camX + cx / oldB - cx / newB - pan.x / newB,
+                                        camZ = vp.camZ + cy / oldB - cy / newB - pan.y / newB,
                                         zoom = nz
                                     )
                                     if (draggedUid != null) {

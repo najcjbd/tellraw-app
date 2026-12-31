@@ -326,12 +326,8 @@ object GridCommandPlanParser {
             uid = "__command_source", id = "minecraft:player",
             x = baseOrigin.first, y = baseOrigin.second, z = baseOrigin.third
         )
-        val hasEntityModifier = parts.any {
-            it.tokens.firstOrNull() in setOf("as", "on")
-        }
-        val hasSummon = parts.any { it.tokens.firstOrNull() == "summon" }
-        var contexts = when {
-            executor != null -> listOf(
+        var contexts = if (executor != null) {
+            listOf(
                 ExecContext(
                     entity = executor,
                     origin = baseOrigin,
@@ -340,18 +336,10 @@ object GridCommandPlanParser {
                     dimension = world.dimension
                 )
             )
-            !hasEntityModifier || hasSummon -> listOf(
-                ExecContext(sourceEntity, baseOrigin, 0.0, 0.0, world.dimension)
-            )
-            else -> entities.map {
-                ExecContext(
-                    entity = it,
-                    origin = baseOrigin,
-                    yaw = it.rotationY ?: 0.0,
-                    pitch = it.rotationX ?: 0.0,
-                    dimension = world.dimension
-                )
-            }
+        } else {
+            // 无执行者时只有命令源上下文（位置 baseOrigin、默认视角 0）；as 再从命令源 fork 到实体，
+            // 不能提前把每个实体当成带自身旋转的初始上下文（会把实体旋转错误地带进 positioned/^）。
+            listOf(ExecContext(sourceEntity, baseOrigin, 0.0, 0.0, world.dimension))
         }
 
         fun selectEntities(selector: String, ctx: ExecContext): List<GridEntity> =

@@ -282,7 +282,18 @@ object EntityIdAliases {
         val ids = typeIds(text).distinct()
         if (ids.size < 2) return null
         for ((_, list) in ids.groupBy { canonical(it) }) {
-            if (list.size >= 2) {
+            if (list.size < 2) continue
+            val groups = list.mapNotNull { groupOf(it) }
+            if (groups.isEmpty()) continue
+            // 仅当组内同时出现“仅 Java 写法”和“仅基岩写法”时才警告；
+            // 同一版的旧/新 ID（如 snowman+snow_golem）或基岩同时接受的 variant 不应误报。
+            val javaOnly = list.any { id ->
+                groups.any { g -> id in g.java && id !in g.bedrock }
+            }
+            val bedrockOnly = list.any { id ->
+                groups.any { g -> id in g.bedrock && id !in g.java }
+            }
+            if (javaOnly && bedrockOnly) {
                 return "同一条输入里同时出现了 Java 版和基岩版的实体 ID：" +
                     list.joinToString(" / ") +
                     "（指向同一实体）。已按目标版本统一改写，请确认不是重复或混用。"

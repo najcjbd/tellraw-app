@@ -106,7 +106,7 @@ object EntityRegistry {
         Entity("minecraft:breeze_wind_charge", "风弹（旋风人）"),
         Entity("minecraft:dragon_fireball", "末影龙火球"),
         Entity("minecraft:egg", "掷出的鸡蛋"),
-        Entity("minecraft:ender_pearl", "掷出的末影之眼"),
+        Entity("minecraft:ender_pearl", "掷出的末影珍珠"),
         Entity("minecraft:experience_bottle", "掷出的附魔之瓶"),
         Entity("minecraft:fireball", "火球"),
         Entity("minecraft:firework_rocket", "烟花火箭"),
@@ -176,7 +176,8 @@ object EntityRegistry {
     private val BY_ID: Map<String, Entity> = ALL.associateBy { it.id }
 
     fun byId(id: String): Entity? {
-        val n = if (id.contains(':')) id.lowercase() else "minecraft:${id.lowercase()}"
+        val t = id.trim().removeSurrounding("\"").trim()
+        val n = if (t.contains(':')) t.lowercase() else "minecraft:${t.lowercase()}"
         return BY_ID[n] ?: BY_ID[EntityIdAliases.canonical(n)]
     }
 

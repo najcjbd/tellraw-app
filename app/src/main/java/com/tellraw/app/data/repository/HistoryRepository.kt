@@ -96,7 +96,7 @@ class HistoryRepository @Inject constructor(
                 if (configFile.exists()) {
                     val lastModified = configFile.lastModified()
                     // 只有当配置文件被修改时才重新加载
-                    if (lastModified > _configFileLastModified) {
+                    if (lastModified != _configFileLastModified) {
                         val json = configFile.readText()
                         val storageUri = extractConfigValue(json, "history_storage_uri")
                         val storageFilename = extractConfigValue(json, "history_storage_filename")
@@ -279,60 +279,55 @@ class HistoryRepository @Inject constructor(
                 var targetVersion = "-1"
                 var nbtSyntax = "modern"
                 
-                // 按行分割，但保留换行符
+                // 按行分割，但保留换行符；字段标记按写入格式（一个前导空格）锚定，
+                // 同时新记录在元数据里带 Base64 原文，双重保证正文含“JAVA版输出:”等行也不会截断。
                 val lines = sectionContent.split("\n")
                 var currentField = ""
                 var currentContent = mutableListOf<String>()
-                
-                for (line in lines) {
-                    val trimmedLine = line.trim()
+                var metaMessage: String? = null
+                var metaJava: String? = null
+                var metaBedrock: String? = null
+
+                fun saveField() {
+                    val text = currentContent.joinToString("\n").trim()
+                    when (currentField) {
+                        "时间" -> timestamp = parseTimestamp(currentContent.joinToString("").trim())
+                        "输入文本" -> message = text
+                        "JAVA版输出" -> javaCommand = text
+                        "基岩版输出" -> bedrockCommand = text
+                    }
+                }
+                fun decodeCol(encoded: String): String? = runCatching {
+                    String(
+                        android.util.Base64.decode(encoded.trim(), android.util.Base64.NO_WRAP),
+                        Charsets.UTF_8
+                    )
+                }.getOrNull()
+
+                for (rawLine in lines) {
+                    val line = rawLine.removeSuffix("\r")
                     when {
-                        trimmedLine.startsWith("时间:") -> {
-                            // 保存上一个字段
-                            when (currentField) {
-                                "输入文本" -> message = currentContent.joinToString("\n").trim()
-                                "JAVA版输出" -> javaCommand = currentContent.joinToString("\n").trim()
-                                "基岩版输出" -> bedrockCommand = currentContent.joinToString("\n").trim()
-                            }
-                            // 开始新字段
+                        currentField.isEmpty() && line.startsWith("时间:") -> {
                             currentField = "时间"
-                            currentContent = mutableListOf(trimmedLine.substringAfter("时间:"))
+                            currentContent = mutableListOf(line.substringAfter("时间:"))
                         }
-                        trimmedLine.startsWith("输入文本:") -> {
-                            // 保存上一个字段
-                            when (currentField) {
-                                "时间" -> timestamp = parseTimestamp(currentContent.joinToString(""))
-                                "JAVA版输出" -> javaCommand = currentContent.joinToString("\n").trim()
-                                "基岩版输出" -> bedrockCommand = currentContent.joinToString("\n").trim()
-                            }
-                            // 开始新字段
+                        line.startsWith(" 输入文本:") -> {
+                            saveField()
                             currentField = "输入文本"
-                            currentContent = mutableListOf(trimmedLine.substringAfter("输入文本:"))
+                            currentContent = mutableListOf(line.substringAfter(" 输入文本:"))
                         }
-                        trimmedLine.startsWith("JAVA版输出:") -> {
-                            // 保存上一个字段
-                            when (currentField) {
-                                "时间" -> timestamp = parseTimestamp(currentContent.joinToString(""))
-                                "输入文本" -> message = currentContent.joinToString("\n").trim()
-                                "基岩版输出" -> bedrockCommand = currentContent.joinToString("\n").trim()
-                            }
-                            // 开始新字段
+                        line.startsWith(" JAVA版输出:") -> {
+                            saveField()
                             currentField = "JAVA版输出"
-                            currentContent = mutableListOf(trimmedLine.substringAfter("JAVA版输出:"))
+                            currentContent = mutableListOf(line.substringAfter(" JAVA版输出:"))
                         }
-                        trimmedLine.startsWith("基岩版输出:") -> {
-                            // 保存上一个字段
-                            when (currentField) {
-                                "时间" -> timestamp = parseTimestamp(currentContent.joinToString(""))
-                                "输入文本" -> message = currentContent.joinToString("\n").trim()
-                                "JAVA版输出" -> javaCommand = currentContent.joinToString("\n").trim()
-                            }
-                            // 开始新字段
+                        line.startsWith(" 基岩版输出:") -> {
+                            saveField()
                             currentField = "基岩版输出"
-                            currentContent = mutableListOf(trimmedLine.substringAfter("基岩版输出:"))
+                            currentContent = mutableListOf(line.substringAfter(" 基岩版输出:"))
                         }
-                        trimmedLine.startsWith("元数据:") -> {
-                            val encoded = trimmedLine.substringAfter("元数据:").trim()
+                        line.startsWith(" 元数据:") -> {
+                            val encoded = line.substringAfter(" 元数据:").trim()
                             runCatching {
                                 val raw = String(
                                     android.util.Base64.decode(encoded, android.util.Base64.NO_WRAP),
@@ -342,42 +337,25 @@ class HistoryRepository @Inject constructor(
                                 executePrefix = o.get("prefix")?.takeIf { it.isJsonPrimitive }?.asString.orEmpty()
                                 targetVersion = o.get("target")?.takeIf { it.isJsonPrimitive }?.asString ?: "-1"
                                 nbtSyntax = o.get("syntax")?.takeIf { it.isJsonPrimitive }?.asString ?: "modern"
+                                o.get("message")?.takeIf { it.isJsonPrimitive }?.asString?.let { metaMessage = decodeCol(it) }
+                                o.get("java")?.takeIf { it.isJsonPrimitive }?.asString?.let { metaJava = decodeCol(it) }
+                                o.get("bedrock")?.takeIf { it.isJsonPrimitive }?.asString?.let { metaBedrock = decodeCol(it) }
                             }
                         }
-                        trimmedLine.startsWith("标记文本:") -> {
-                            when (currentField) {
-                                "时间" -> timestamp = parseTimestamp(currentContent.joinToString(""))
-                                "输入文本" -> message = currentContent.joinToString("\n").trim()
-                                "JAVA版输出" -> javaCommand = currentContent.joinToString("\n").trim()
-                                "基岩版输出" -> bedrockCommand = currentContent.joinToString("\n").trim()
-                            }
+                        line.startsWith(" 标记文本:") -> {
+                            saveField()
                             currentField = "标记文本"
-                            markers = try {
-                                String(
-                                    android.util.Base64.decode(
-                                        trimmedLine.substringAfter("标记文本:").trim(),
-                                        android.util.Base64.NO_WRAP
-                                    ),
-                                    Charsets.UTF_8
-                                )
-                            } catch (e: Exception) { "" }
+                            markers = decodeCol(line.substringAfter(" 标记文本:")) ?: ""
                             currentContent = mutableListOf()
                         }
-                        currentField.isNotEmpty() -> {
-                            // 添加到当前字段的内容
-                            currentContent.add(line)
-                        }
+                        currentField.isNotEmpty() -> currentContent.add(line)
                     }
                 }
-                
-                // 保存最后一个字段
-                when (currentField) {
-                    "时间" -> timestamp = parseTimestamp(currentContent.joinToString(""))
-                    "输入文本" -> message = currentContent.joinToString("\n").trim()
-                    "JAVA版输出" -> javaCommand = currentContent.joinToString("\n").trim()
-                    "基岩版输出" -> bedrockCommand = currentContent.joinToString("\n").trim()
-                }
-                
+                saveField()
+                metaMessage?.let { message = it }
+                metaJava?.let { javaCommand = it }
+                metaBedrock?.let { bedrockCommand = it }
+
                 // 检查是否有效
                 if (message.isNotEmpty() || javaCommand.isNotEmpty() || bedrockCommand.isNotEmpty()) {
                     // 选择器从Java命令中提取
@@ -476,10 +454,16 @@ class HistoryRepository @Inject constructor(
                 item.markers.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
             )
         } else ""
+        fun b64(v: String): String = android.util.Base64.encodeToString(
+            v.toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP
+        )
         val meta = com.google.gson.JsonObject().apply {
             addProperty("prefix", item.executePrefix)
             addProperty("target", item.targetVersion)
             addProperty("syntax", item.nbtSyntax)
+            addProperty("message", b64(item.message))
+            addProperty("java", b64(item.javaCommand))
+            addProperty("bedrock", b64(item.bedrockCommand))
         }
         val metaLine = "\n 元数据:" + android.util.Base64.encodeToString(
             meta.toString().toByteArray(Charsets.UTF_8), android.util.Base64.NO_WRAP

@@ -400,12 +400,13 @@ fun MNCodeDialog(
         // 竖屏：AlertDialog
         AlertDialog(
             onDismissRequest = {
+                // 回调本身（MainScreen）已经会 dismissMNDialog 并显示队列里的下一个 §n 对话框；
+                // 这里再调用 onDismiss() 会连下一个对话框一起弹掉。
                 if (mnMixedMode) {
                     onMixedModeChoice(codeType ?: "§m", "font", rememberChoice)
                 } else {
                     onUseJavaFontStyle(true)
                 }
-                onDismiss()
             },
             title = {
                 Text(stringResource(R.string.detected_code, codeName))

@@ -104,6 +104,14 @@ class TellrawViewModel @Inject constructor(
     val executePrefixInput: StateFlow<String> = _executePrefixInput.asStateFlow()
     private var executePrefixSaveJob: Job? = null
     private var executePrefixPersisted = ""
+
+    /** 非 updateExecutePrefix 路径写入前缀时，取消旧防抖任务并立即持久化，避免旧输入稍后覆盖新值。 */
+    private fun persistExecutePrefixNow(prefix: String) {
+        executePrefixSaveJob?.cancel()
+        executePrefixSaveJob = null
+        executePrefixPersisted = prefix
+        viewModelScope.launch { settingsRepository.setExecutePrefixInput(prefix) }
+    }
     
     private val _separatorAsTextComponent = MutableStateFlow(false)
     val separatorAsTextComponent: StateFlow<Boolean> = _separatorAsTextComponent.asStateFlow()
@@ -210,11 +218,10 @@ class TellrawViewModel @Inject constructor(
             
             // 检查历史记录存储设置，如果配置了存储位置但没有权限，则清空设置
             val historyStorageUri = loadedSettings.historyStorageUri
+            // 权限暂时缺失时保留用户配置的目录，等待重新授权；不能直接清空导致配置永久丢失。
+            _historyStorageUri.value = historyStorageUri
             if (historyStorageUri != null && !hasStoragePermission()) {
-                settingsRepository.setHistoryStorageUri("")
-                _historyStorageUri.value = null
-            } else {
-                _historyStorageUri.value = historyStorageUri
+                _warnings.value = _warnings.value + "历史记录目录已配置，但当前没有存储权限；请重新授权后再写入/读取历史"
             }
             
             // 处理配置文件中的互斥逻辑：混合模式与 §m/§n_c/f 互斥；
@@ -946,7 +953,8 @@ class TellrawViewModel @Inject constructor(
 
     fun setTargetVersion(value: String) {
         resetTransientOverrides()
-        _targetVersion.value = value.trim().ifEmpty { "-1" }
+        // 允许清空正在编辑（空 = 最新版）；不能立刻回写成 "-1"，否则用户删字符时会变成 "-1java:..."
+        _targetVersion.value = value.trim()
         viewModelScope.launch { settingsRepository.setTargetVersion(_targetVersion.value) }
         generateCommands()
     }
@@ -1208,9 +1216,9 @@ class TellrawViewModel @Inject constructor(
             if (!prefix.isNullOrBlank()) {
                 _executePrefixInput.value = prefix
                 _executePrefixEnabled.value = true
+                persistExecutePrefixNow(prefix)
                 viewModelScope.launch {
                     settingsRepository.setExecutePrefixEnabled(true)
-                    settingsRepository.setExecutePrefixInput(prefix)
                 }
             }
             generateCommands()
@@ -1241,9 +1249,9 @@ class TellrawViewModel @Inject constructor(
             val prefix = parsed.executePrefix.orEmpty()
             _executePrefixInput.value = prefix
             _executePrefixEnabled.value = prefix.isNotBlank()
+            persistExecutePrefixNow(prefix)
             viewModelScope.launch {
                 settingsRepository.setExecutePrefixEnabled(prefix.isNotBlank())
-                settingsRepository.setExecutePrefixInput(prefix)
             }
             generateCommands()
             return true
@@ -1310,17 +1318,16 @@ class TellrawViewModel @Inject constructor(
 
         val prefix = r.executePrefix.orEmpty()
         _executePrefixInput.value = prefix
+        persistExecutePrefixNow(prefix)
         if (prefix.isNotBlank()) {
             _executePrefixEnabled.value = true
             viewModelScope.launch {
                 settingsRepository.setExecutePrefixEnabled(true)
-                settingsRepository.setExecutePrefixInput(prefix)
             }
         } else {
             _executePrefixEnabled.value = false
             viewModelScope.launch {
                 settingsRepository.setExecutePrefixEnabled(false)
-                settingsRepository.setExecutePrefixInput("")
             }
         }
         // 让 §m/§n 计数与混合模式后台文本和回填内容同步，避免接着输入时误触发/漏触发询问
@@ -2041,8 +2048,14 @@ class TellrawViewModel @Inject constructor(
         _selectorInput.value = history.selector
         _executePrefixInput.value = history.executePrefix
         _executePrefixEnabled.value = history.executePrefix.isNotBlank()
+        persistExecutePrefixNow(history.executePrefix)
         _targetVersion.value = history.targetVersion.ifBlank { "-1" }
         _nbtSyntax.value = history.nbtSyntax.ifBlank { "modern" }
+        viewModelScope.launch {
+            settingsRepository.setExecutePrefixEnabled(history.executePrefix.isNotBlank())
+            settingsRepository.setTargetVersion(_targetVersion.value)
+            settingsRepository.setNbtSyntax(_nbtSyntax.value)
+        }
         _messageInput.value = history.message
         val historyMarkers = history.markers.ifBlank { markersForPlainText(history.message) }
         val historySimpleBlock = TextComponentHelper.parseTextComponents(historyMarkers)

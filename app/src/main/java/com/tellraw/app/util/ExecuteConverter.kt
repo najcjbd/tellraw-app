@@ -2062,10 +2062,20 @@ object ExecuteConverter {
         }
 
         val result = mutableListOf<List<String>>()
-        if (kept.isNotEmpty()) {
-            result.add(listOf(if (cond.unless) "unless" else "if", "entity", "$varName[${kept.joinToString(",")}]"))
+        val mergedHasitem = kept.isNotEmpty() && extra.isNotEmpty() && extra.all {
+            it.size == 6 && it[0] == "if" && it[1] == "items" && it[2] == "entity" && it[3] == varName
         }
-        result.addAll(extra)
+        if (mergedHasitem) {
+            // 同一目标的其余选择器参数必须并进 items entity 的目标选择器，
+            // 不能拆成 `if entity @e[type=z] if items entity @e ...`（两个 @e 可被不同实体分别满足）。
+            val targetWithParams = "$varName[${kept.joinToString(",")}]"
+            result.addAll(extra.map { toks -> toks.toMutableList().also { it[3] = targetWithParams } })
+        } else {
+            if (kept.isNotEmpty()) {
+                result.add(listOf(if (cond.unless) "unless" else "if", "entity", "$varName[${kept.joinToString(",")}]"))
+            }
+            result.addAll(extra)
+        }
         if (cond.unless && result.size > 1) {
             // ¬(A∧B) 无法用 Java 的顺序条件（¬A∧¬B）表达
             return dropAnd(
@@ -2507,6 +2517,7 @@ object ExecuteConverter {
         val kept = mutableListOf<String>()
         val objs = mutableListOf<String>()
         val extra = mutableListOf<String>()
+        val airItems = mutableListOf<String>()
         for (p in ExecCondSupport.splitTopLevel(paramsPart, ',')) {
             val key = p.substringBefore('=').trim()
             if (direction == Direction.BEDROCK_TO_JAVA && key == "scores") {
@@ -2542,7 +2553,8 @@ object ExecuteConverter {
                     reminders.add("nbt（$value）无法映射到基岩 hasitem，已舍弃该参数")
                     continue
                 }
-                objs.addAll(mapping.items)
+                if (mapping.airExistence) airItems.addAll(mapping.items)
+                else objs.addAll(mapping.items)
             } else {
                 val objects = parseHasitemValue(value)
                 if (objects == null) {
@@ -2602,6 +2614,13 @@ object ExecuteConverter {
             }
         } else {
             objs.map { "nbt=$it" }
+        }
+        if (direction == Direction.JAVA_TO_BEDROCK && airItems.isNotEmpty()) {
+            val hi = if (airItems.size == 1) "{${airItems[0]}}" else "[${airItems.joinToString(",") { "{$it}" }}]"
+            // 存在性路径 nbtToHasitemItems 用“空气法”表达“该槽为空”；as 修饰后 @s 就是刚选出的执行者，
+            // 用 unless entity @s[hasitem=...] 翻转成“该槽有物品”，且不改变参数个数/选择器主体。
+            extra.addAll(listOf("unless", "entity", "@s[hasitem=$hi]"))
+            reminders.add("Java 的槽位存在性 nbt 条件已用基岩空气法 + unless entity 翻转；请核对目标版本/槽位")
         }
         val keptOut = kept.mapNotNull { p ->
             val c = convertTypeParam(p, direction, reminders, versionTarget)

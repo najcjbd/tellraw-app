@@ -113,7 +113,7 @@ object SelectorEvaluator {
             // 基岩 @r 可以配 type= 选非玩家；Java @r 只选玩家
             "@r" -> if (isBedrock && hasTypeParam) entities else entities.filter { it.isPlayer }
             "@e", "@n" -> entities
-            "@s" -> listOfNotNull(executor)
+            "@s" -> listOfNotNull(executor).filter { it.uid != "__command_source" }
             "@c", "@v", "@initiator" -> {
                 notes.add("\"$base\" 仅基岩/教育版，且依赖运行环境；网格里按\"全部实体\"近似")
                 entities
@@ -143,6 +143,49 @@ object SelectorEvaluator {
         var limit: Int? = null
         var sort: String? = null
         var invalidLimit = false
+        val javaSelector = target?.edition == VersionSpec.Edition.JAVA ||
+            (target == null && edition != "bedrock")
+        val preHandled = setOf("x", "y", "z", "dx", "dy", "dz", "distance", "r", "rm", "limit", "sort", "c")
+        // 这些是选择器级参数，必须只解析一次；放在逐候选过滤里会把 ~ 坐标/半径/limit 累积到每个实体。
+        for (p in params) {
+            val i = ExecCondSupport.indexOfTopLevel(p, '=')
+            if (i < 0) continue
+            val key = p.substring(0, i).trim()
+            val value = p.substring(i + 1).trim().removeSurrounding("\"")
+            when (key) {
+                "x" -> ox = coord(value, ox)
+                "y" -> oy = coord(value, oy)
+                "z" -> oz = coord(value, oz)
+                "dx" -> dx = value.toDoubleOrNull()
+                "dy" -> dy = value.toDoubleOrNull()
+                "dz" -> dz = value.toDoubleOrNull()
+                "distance" -> { val (a, b) = parseRange(value); minDist = a; maxDist = b }
+                "r" -> {
+                    if (javaSelector) notes.add("r= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按距离近似")
+                    maxDist = value.toDoubleOrNull()
+                }
+                "rm" -> {
+                    if (javaSelector) notes.add("rm= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按距离近似")
+                    minDist = value.toDoubleOrNull()
+                }
+                "limit" -> {
+                    val n = value.toIntOrNull()
+                    if (n == null || n < 1) {
+                        notes.add("limit=$value 无效（Java 要求正整数，最小 1），该选择器不会匹配任何实体")
+                        invalidLimit = true
+                    } else limit = n
+                }
+                "sort" -> sort = value
+                "c" -> {
+                    if (javaSelector) notes.add("c= 仅基岩版选择器支持；Java 目标下该参数不会生效，网格仍按最近/最远近似")
+                    val n = value.toIntOrNull()
+                    if (n != null) {
+                        limit = kotlin.math.abs(n)
+                        sort = if (n < 0) "furthest" else "nearest"
+                    }
+                }
+            }
+        }
 
         // 2) 逐参数筛选
         var neutral = false
@@ -152,6 +195,7 @@ object SelectorEvaluator {
                 if (i < 0) { notes.add("参数 \"$p\" 无法解析"); return@filter false }
                 val key = p.substring(0, i).trim()
                 val value = p.substring(i + 1).trim().removeSurrounding("\"")
+                if (key in preHandled) continue
                 when (key) {
                     "type" -> {
                         if (value.startsWith("#")) neutral = true
@@ -436,8 +480,12 @@ object SelectorEvaluator {
 
     private fun matchName(e: GridEntity, value: String): Boolean {
         if (value == "!") return !e.name.isNullOrBlank()
-        if (value.startsWith("!")) return e.name != value.substring(1)
-        return e.name == value
+        if (value.startsWith("!")) {
+            val want = SnbtLite.plainText(value.substring(1))
+            return e.name != value.substring(1) && e.name != want
+        }
+        val plain = SnbtLite.plainText(value)
+        return e.name == value || e.name == plain
     }
 
     private fun matchTag(e: GridEntity, value: String): Boolean = when {
@@ -763,7 +811,8 @@ object SelectorEvaluator {
     private fun matchPredicate(e: GridEntity, raw: String): Boolean {
         val neg = raw.startsWith("!")
         val id = if (neg) raw.substring(1) else raw
-        val hit = e.predicates.any { it == id || it == normId(id) }
+        val want = normId(id.trim().removeSurrounding("\""))
+        val hit = e.predicates.any { normId(it.trim().removeSurrounding("\"")) == want }
         return if (neg) !hit else hit
     }
 

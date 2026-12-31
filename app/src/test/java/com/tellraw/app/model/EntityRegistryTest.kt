@@ -38,4 +38,12 @@ class EntityRegistryTest {
         assertFalse(EntityRegistry.hasInventory("arrow"))
         assertFalse(EntityRegistry.hasInventory("oak_boat"))
     }
+
+    @Test
+    fun labelTrimAndSulfurCubeFamily() {
+        assertEquals("掷出的末影珍珠", EntityRegistry.byId("minecraft:ender_pearl")?.zhName)
+        assertEquals("僵尸", EntityRegistry.byId("  minecraft:zombie  ")?.zhName)
+        assertTrue(EntityFamilies.familiesOf("minecraft:sulfur_cube").contains("mob"))
+    }
+
 }

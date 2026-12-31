@@ -74,4 +74,21 @@ class HistoryRepositoryRecordsTest {
         assertEquals("tellraw @a x", parsed[0].javaCommand)
         assertEquals("", parsed[0].markers)
     }
+
+    @Test
+    fun fieldPrefixLinesInsideMessageRoundTrip() {
+        val item = HistoryItem(
+            selector = "@a",
+            message = "第一行\nJAVA版输出:hello\n 元数据:not-meta\n基岩版输出:world\n最后",
+            javaCommand = "tellraw @a x",
+            bedrockCommand = "tellraw @a y",
+            timestamp = 1_700_000_010_000L
+        )
+        val parsed = repo.parseHistoryContent(repo.buildSingleHistoryItem(item))
+        assertEquals(1, parsed.size)
+        assertEquals(item.message, parsed[0].message)
+        assertEquals(item.javaCommand, parsed[0].javaCommand)
+        assertEquals(item.bedrockCommand, parsed[0].bedrockCommand)
+    }
+
 }

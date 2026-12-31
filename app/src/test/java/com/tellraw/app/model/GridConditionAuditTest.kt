@@ -448,6 +448,25 @@ class GridConditionAuditTest {
     }
 
     @Test
+    fun customSnbtSlotSourceIsGatedToJava263() {
+        val p = EditableGridEntity(
+            uid = "p", id = "minecraft:player", equipment = "mainhand=minecraft:diamond_sword"
+        ).toGridEntity()
+        val old = eval(
+            """if items entity @s {type:"slot_range",slots:"weapon"} minecraft:diamond_sword""",
+            entity = p, all = listOf(p), target = VersionSpec.parse("java:1.21.5")
+        )
+        assertTrue(old.ok)
+        assertTrue(old.notes.joinToString(), old.notes.any { it.contains("需要 Java 26.3") })
+        val modern = eval(
+            """if items entity @s {type:"slot_range",slots:"weapon"} minecraft:diamond_sword""",
+            entity = p, all = listOf(p), target = VersionSpec.parse("java:26.3")
+        )
+        assertTrue(modern.ok)
+        assertTrue(modern.notes.joinToString(), modern.notes.none { it.contains("需要 Java 26.3") })
+    }
+
+    @Test
     fun limitSlotsAppliesAcrossWholeSlotRange() {
         val p = EditableGridEntity(
             uid = "p", id = "minecraft:player", inventory = "1=minecraft:diamond_sword"
@@ -499,4 +518,62 @@ class GridConditionAuditTest {
         )
         assertTrue(animal0.notes.joinToString(), animal0.ok)
     }
+
+    @Test
+    fun unlessHugeBlocksRegionStaysNeutral() {
+        val world = GridConditionEvaluator.GridWorld(
+            blocks = mapOf("0,0,0" to GridConditionEvaluator.GridBlock("minecraft:stone"))
+        )
+        val r = eval("unless blocks 0 0 0 999999 999999 999999 0 0 0 all", world = world)
+        assertTrue(r.ok)
+        assertTrue(r.notes.joinToString(), r.notes.any { it.contains("体积") })
+    }
+
+    @Test
+    fun predicateConditionNormalizesNamespaceLikeSelector() {
+        val e = GridEntity("p", "minecraft:player", predicates = setOf("minecraft:is_sneaking"))
+        val cond = eval("if predicate is_sneaking", entity = e, all = listOf(e))
+        assertTrue(cond.notes.joinToString(), cond.ok)
+        val sel = SelectorEvaluator.evaluate("@a[predicate=is_sneaking]", listOf(e))
+        assertEquals(listOf("p"), sel.matched.map { it.uid })
+        // 网格记录里写无命名空间、条件写带命名空间也必须视为同一个谓词
+        val bare = GridEntity("p2", "minecraft:player", predicates = setOf("is_sneaking"))
+        val cond2 = eval("if predicate minecraft:is_sneaking", entity = bare, all = listOf(bare))
+        assertTrue(cond2.notes.joinToString(), cond2.ok)
+    }
+
+    @Test
+    fun blockStateAndTagConditionsStayNeutralWhenUnmodeled() {
+        val world = GridConditionEvaluator.GridWorld(
+            blocks = mapOf("0,0,0" to GridConditionEvaluator.GridBlock("minecraft:oak_stairs"))
+        )
+        val state = eval("if block 0 0 0 minecraft:oak_stairs[facing=east]", world = world)
+        assertTrue(state.ok)
+        assertTrue(state.notes.joinToString(), state.notes.any { it.contains("方块状态") })
+        val tag = eval("if block 0 0 0 #minecraft:stairs", world = world)
+        assertTrue(tag.ok)
+        assertTrue(tag.notes.joinToString(), tag.notes.any { it.contains("方块标签") })
+    }
+
+    @Test
+    fun commandSourceHasNoEntityExecutorForAtS() {
+        val p = GridEntity("p", "minecraft:player")
+        val r = GridCommandPlanParser.evaluateChain(
+            "positioned ~ ~ ~ if entity @s", "@a", listOf(p)
+        )
+        requireNotNull(r)
+        assertTrue(r.matched.isEmpty())
+    }
+
+    @Test
+    fun vanillaItemTagsResolveNestedReferences() {
+        val swords = ItemTags.itemsForTag("minecraft:swords")!!
+        assertTrue(swords.contains("minecraft:diamond_sword"))
+        val armor = ItemTags.itemsForTag("minecraft:enchantable/armor")!!
+        assertTrue(armor.contains("minecraft:diamond_helmet"))
+        assertTrue(armor.contains("minecraft:diamond_boots"))
+        val swallow = ItemTags.itemsForTag("minecraft:sulfur_cube_swallowable")!!
+        assertTrue(swallow.isNotEmpty())
+    }
+
 }

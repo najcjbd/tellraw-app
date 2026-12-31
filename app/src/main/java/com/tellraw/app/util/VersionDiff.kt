@@ -105,8 +105,11 @@ object VersionDiff {
     fun inferConcreteSyntax(vararg texts: String?): NbtSyntax {
         val all = texts.filterNotNull().filter { it.isNotBlank() }
         if (all.any { hasEquipmentMarker(it) }) return NbtSyntax.MODERN
-        if (all.any { shapeOf(it) == InputShape.MIXED }) return NbtSyntax.FOLLOW_INPUT
-        if (all.any { shapeOf(it) == InputShape.ONLY_LEGACY }) return NbtSyntax.LEGACY
+        val shapes = all.map { shapeOf(it) }
+        val hasLegacy = shapes.any { it == InputShape.ONLY_LEGACY || it == InputShape.MIXED }
+        val hasModern = shapes.any { it == InputShape.ONLY_MODERN || it == InputShape.MIXED }
+        if (hasLegacy && hasModern) return NbtSyntax.FOLLOW_INPUT
+        if (hasLegacy) return NbtSyntax.LEGACY
         return NbtSyntax.MODERN_PRE_1_21_5
     }
 
@@ -173,11 +176,11 @@ object VersionDiff {
     private val LEGACY_TAG_RE = Regex("""\btag\s*:\s*\{""")
     private val MODERN_COMPONENTS_RE = Regex("""\bcomponents\s*:\s*\{""")
 
-    fun findLegacyTagStart(text: String): Int? =
-        findUnquoted(text, LEGACY_TAG_RE)?.range?.first
+    fun findLegacyTagStart(text: String, start: Int = 0): Int? =
+        findUnquoted(text, LEGACY_TAG_RE, start)?.range?.first
 
-    fun findModernComponentsStart(text: String): Int? =
-        findUnquoted(text, MODERN_COMPONENTS_RE)?.range?.first
+    fun findModernComponentsStart(text: String, start: Int = 0): Int? =
+        findUnquoted(text, MODERN_COMPONENTS_RE, start)?.range?.first
 
     /** 只在引号外查找；SNBT 字符串里出现的同名文本不能改写。 */
     private fun findUnquoted(s: String, re: Regex, start: Int = 0): MatchResult? {
@@ -299,6 +302,7 @@ object VersionDiff {
      * 已实现：`Count:1b` -> `count:1`（1.20.5 起 count 是整数，实测 v2=0 / v3=1）。
      */
     fun legacyValueToModern(legacyKey: String, legacyValue: String): String? = when (legacyKey) {
+        "display.color", "color" -> legacyValue.trim().takeIf { it.toIntOrNull() != null }?.let { "{rgb:$it}" }
         "Count", "Damage", "RepairCost" ->
             stripByteSuffix(legacyValue)?.takeIf { it.toIntOrNull() != null }
         // 附魔：旧的 [{id:"x",lvl:N}] -> 新的**直接** {id:N}
@@ -344,6 +348,8 @@ object VersionDiff {
         // 附魔：新的 {id:N} -> 旧的 [{id:"id",lvl:N}]（没有 levels 外壳，见 legacyEnchantmentsToModern）
         "enchantments" -> modernEnchantmentsToLegacy(modernValue)
         // 药水：新的 {potion:"…"} -> 旧的字符串 id
+        // 染色：新的 dyed_color:{rgb:N} -> 旧 display:{color:N}（整数）
+        "dyed_color" -> Regex("rgb\\s*:\\s*(-?\\d+)").find(modernValue)?.groupValues?.get(1)
         "potion_contents" -> Regex("potion\\s*:\\s*\"([^\"]+)\"").find(modernValue)?.groupValues?.get(1)
         // 块谓词 {blocks:…} -> 旧的列表/字符串
         "can_break", "can_place_on" -> {

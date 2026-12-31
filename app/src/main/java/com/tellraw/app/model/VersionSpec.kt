@@ -19,6 +19,8 @@ data class VersionSpec(val edition: Edition, val parts: List<Int>) : Comparable<
     fun atLeast(major: Int, vararg rest: Int): Boolean = compareTo(VersionSpec(edition, listOf(major) + rest.toList())) >= 0
 
     override fun compareTo(other: VersionSpec): Int {
+        val ed = edition.compareTo(other.edition)
+        if (ed != 0) return ed
         val a = parts
         val b = other.parts
         for (i in 0 until maxOf(a.size, b.size)) {
@@ -46,7 +48,7 @@ data class VersionSpec(val edition: Edition, val parts: List<Int>) : Comparable<
             }
             val rawParts = t.split('.')
             // 每段都必须是纯数字；像 1.20.5-pre1 这种预发布号不能截断成 1.20
-            if (rawParts.any { it.trim().toIntOrNull() == null }) return null
+            if (rawParts.any { it.trim().let { x -> x.isEmpty() || x.any { ch -> !ch.isDigit() } } }) return null
             val nums = rawParts.map { it.trim().toInt() }
             if (nums.size < 2) return null
 

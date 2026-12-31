@@ -48,4 +48,10 @@ class FeatureGateTest {
         assertFalse(FeatureGate.isRemovedIn(FeatureGate.RemovedFeature.HURT_BY_TIMESTAMP, v("1.21.11")))
         assertTrue(FeatureGate.isRemovedIn(FeatureGate.RemovedFeature.HURT_BY_TIMESTAMP, v("26.2")))
     }
+
+    @Test fun executeIfFunctionBoundaryIs1202() {
+        assertFalse(FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_IF_FUNCTION, v("1.20.1")))
+        assertTrue(FeatureGate.isAvailable(FeatureGate.Feature.EXECUTE_IF_FUNCTION, v("1.20.2")))
+    }
+
 }
